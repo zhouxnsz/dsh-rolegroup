@@ -5,7 +5,18 @@
 
 > **历史注记**：`0.7.0` 发布前，npm 上的上一版本是 `0.6.1`；这期间开发中用过 0.6.2 / 0.6.3 / 0.8.0 等
 > 内部里程碑号但都没发布，所以 `0.7.0` 是**自 `0.6.1` 以来的累积变更**（按 semver 只升一个 minor，不跳号）。
-> 当前 npm 上的 latest 见 registry（2026-11-27 查 `dist-tags.latest` = `0.12.2`）。
+> 当前 npm 上的 latest 见 registry（2026-11-30 查 `dist-tags.latest` = `0.13.0`）。
+
+---
+
+## [0.14.0] — 2026-11-30
+
+### Breaking
+
+- 内置 `scribe` 并入 `coder`，默认角色从 8 个降为 7 个；`coder` 的 `kimi-coding/k3.1-pro` 主路由与原备用链不变。文档回填、报告、spec 维护也走 `coder`；纯文档任务以简报为规格，简报须给目标文件、事实来源与风格要求，不再要求独立计划文件。
+- 升级到本变更后，零覆盖与「恢复官方推荐」回落到 7 个内置角色。已保存的旧整表不会被自动改写：其中的 `scribe` 作为自定义角色保留，路由、persona、summary 与备用链不变；旧 coder persona 不自动更新。本次不新增 `scribe` 永久废弃警告，也不自动迁移配置。
+
+Built-in `scribe` is merged into `coder`, reducing the default roster from eight roles to seven while keeping coder's model route and fallback chain unchanged. Documentation work now uses `coder`; a documentation-only brief is the spec. Saved legacy tables are not rewritten: their `scribe` rows remain custom roles, and old coder personas stay intact.
 
 ---
 

@@ -11,16 +11,16 @@
 </p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/dsh-rolegroup"><img src="https://img.shields.io/badge/version-0.13.0-4D6BFE" alt="version 0.13.0"></a>
+  <a href="https://www.npmjs.com/package/dsh-rolegroup"><img src="https://img.shields.io/badge/version-0.14.0-4D6BFE" alt="version 0.14.0"></a>
   <a href="https://www.npmjs.com/package/dsh-rolegroup"><img src="https://img.shields.io/npm/dm/dsh-rolegroup?label=downloads" alt="npm downloads"></a>
   <a href="LICENSE"><img src="https://img.shields.io/npm/l/dsh-rolegroup" alt="MIT"></a>
   <img src="https://img.shields.io/badge/dsh-%E2%89%A50.2.1--rc.1-4D6BFE" alt="dsh >= 0.2.1-rc.1">
-  <img src="https://img.shields.io/badge/roles-8-0f766e" alt="8 roles">
+  <img src="https://img.shields.io/badge/roles-7-0f766e" alt="7 roles">
 </p>
 
 > A community-maintained DeepSeek Harness (dsh) plugin, not an official DeepSeek product.
 >
-> This README describes **0.13.0**. Requires dsh **≥ 0.2.1-rc.1** (verified on 0.2.2-rc.5). The settings-page nav icon only shows on dsh ≥ 0.2.2-rc.5; everything else works on older releases.
+> This README describes **0.14.0**. Requires dsh **≥ 0.2.1-rc.1** (verified on 0.2.2-rc.5). The settings-page nav icon only shows on dsh ≥ 0.2.2-rc.5; everything else works on older releases.
 
 ## Contents
 
@@ -38,7 +38,7 @@
 
 dsh-rolegroup takes the question "which model should this kind of work use?" out of each delegation and turns it into a role: name, provider/model, persona. Define it once, then call the role name.
 
-- **The role is the tool name**: eight built-in roles, `analyst` / `planner` / `coder` / `reviewer` / `scout` / `scribe` / `vision` / `fallback`; call the role name instead of writing `provider`/`model`.
+- **The role is the tool name**: seven built-in roles, `analyst` / `planner` / `coder` / `reviewer` / `scout` / `vision` / `fallback`; call the role name instead of writing `provider`/`model`.
 - **Bind once, reuse everywhere**: a role carries its primary route, reasoning effort, fallback chain, and persona; changing the model is a configuration change, not a call-site change.
 - **Two configuration layers**: the built-in table (factory defaults) and optional panel overrides; a panel save applies to new sessions, not in-flight work.
 - **Fallbacks and diagnostics**: built-in roles carry DeepSeek fallback chains; `/rolegroup doctor` lists each effective route, availability, and repair hints.
@@ -115,7 +115,7 @@ The home layer survives profile rewrites, but it does not show up under "Install
 dsh --profile web --dump-config | grep -A1 dsh-rolegroup   # should show - id: dsh-rolegroup
 ```
 
-Restart `dsh web` and open a new session. The eight role tools should be in the tool list; you can also run `/rolegroup doctor` from the new session.
+Restart `dsh web` and open a new session. The seven role tools should be in the tool list; you can also run `/rolegroup doctor` from the new session.
 
 ### Delegate by role
 
@@ -131,7 +131,7 @@ After changing code, restart and open a new session. For panel saves, see §5.
 
 ## 3. Built-in roles
 
-With no override, the plugin registers these eight roles. The table shows the built-in initial values; the panel can override them.
+With no override, the plugin registers these seven roles. The table shows the built-in initial values; the panel can override them.
 
 The table names models only: one model usually has several routes (subscription plan, pay-as-you-go, gateway), and the provider is up to your configuration. The built-in default points at the built-in table's providers (the author's subscriptions) — on your machine run `/rolegroup init` to generate routes that actually work, or edit them in the panel. Model ids and the effective routes are whatever `/rolegroup doctor` prints.
 
@@ -139,10 +139,9 @@ The table names models only: one model usually has several routes (subscription 
 |---|---|---|
 | `analyst` | Qwen4 Max | Requirement clarification, path classification, plan review (do it / how), architecture decisions |
 | `planner` | Kimi K3.1 Pro | Plan design: file layout, task breakdown, interface contracts, writing the plan document |
-| `coder` | Kimi K3.1 Pro | Implementation: follow the steps of the plan/spec document supplied in the brief and report evidence per step |
+| `coder` | Kimi K3.1 Pro | Implementation plus documentation backfill, reports, and spec maintenance: code/tests follow a plan/spec path; documentation-only work uses the brief as its spec |
 | `reviewer` | Qwen3.8 Flash | Closing review: check acceptance criteria against evidence (was it actually done) |
 | `scout` | DeepSeek V4.1 Flash | Exploration and bulk search (returns `file:line` evidence) |
-| `scribe` | Qwen3.8 Flash | Documentation backfill, reports, spec maintenance |
 | `vision` | Qwen3.8 Flash | Vision: image analysis, UI review, prototype reading, OCR (**the bound model must accept images**) |
 | `fallback` | DeepSeek V4.1 Flash | Catch-all for unclassified lightweight tasks |
 
@@ -161,7 +160,9 @@ Roles do not inherit the parent session's conversation history or the bodies of 
 
 Fallback chains apply only when a role configuration provides fallbackModels; an explicitly configured role without that field does not inherit the built-in chain. The degraded and model-unadvertised warnings can coexist, and preflight risk names the actual fallback route.
 
-Use `scout` for code location and fact-finding, `reviewer` for acceptance-criteria closing review, and `analyst` for design judgement. For implementation, use `coder` when a structured plan or spec already exists (with its path supplied in the brief); if no plan has been formed, you may delegate to `planner` first.
+Use `scout` for code location and fact-finding, `reviewer` for acceptance-criteria closing review, and `analyst` for design judgement. For code and tests, use `coder` when a structured plan or spec already exists (with its path supplied in the brief); if no implementation plan has been formed, you may delegate to `planner` first.
+
+Documentation backfill, reports, and spec maintenance also go to `coder`; a documentation-only brief is the spec, no separate plan file is required, and the brief must name target files, factual sources, and style requirements. Do not route documentation-only work through `planner` first. It must not change code; mixed work stays within the files allowed by the plan or brief.
 
 #### Working with specification-driven workflows
 
@@ -177,8 +178,10 @@ Two layers: the built-in table (factory defaults) and panel overrides (optional)
 
 | Layer | What it is | When to use it |
 |---|---|---|
-| Built-in table | The eight factory bindings | Works with no configuration |
+| Built-in table | The seven factory bindings | Works with no configuration |
 | Panel override | The table saved under Settings → 角色配置 | Change provider/model/persona |
+
+With no overrides, or after "Restore official defaults" writes `enabled=true` + `roles=[]`, the current built-in table contains seven roles. A previously saved full table is not rewritten automatically: its `scribe` row remains a custom role with its route, persona, summary, and fallback chain intact; an old coder persona is not updated automatically.
 
 ### Fallback chains
 
@@ -230,7 +233,7 @@ Example:
 ```
 
 ```
-dsh-rolegroup doctor — 8 个在册角色
+dsh-rolegroup doctor — 7 个在册角色
 analyst  qwen-token-plan-cn/qwen4-max    ✅  ✅
 planner  kimi-coding/k3.1-pro              ✅  ✅
 …

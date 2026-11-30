@@ -33,6 +33,8 @@ import {
 } from '../lib/presets.js'
 import { renderBindingsExport } from '../lib/init.js'
 
+// 必须在任何构建用例运行前读取；否则早前的 rebuild 会把陈旧/被污染的提交产物掩盖掉。
+const CHECKED_IN_CLIENT_BUNDLE = readFileSync(fileURLToPath(new URL('../lib/client.js', import.meta.url)), 'utf8')
 
 // 客户端 controller 的预填 / 「配置文件」按钮会 fetch 宿主接口；单测统一走内存桩，绝不打真实网络。
 const realFetch = globalThis.fetch
@@ -40,6 +42,41 @@ globalThis.fetch = async () => ({ ok: true, json: async () => ({ ok: true, effec
 
 /** 内置角色数（派生自内置表：加角色不再需要改 20 处魔法数字）。 */
 const BUILTIN_COUNT = Object.keys(DEFAULT_ROLES).length
+const BUILTIN_ROLE_NAMES = ['analyst', 'planner', 'coder', 'reviewer', 'scout', 'vision', 'fallback']
+const LEGACY_CODER_PERSONA = '旧 coder persona：不要自动替换。'
+const LEGACY_SCRIBE_ROW = {
+  provider: 'legacy-provider',
+  model: 'legacy-scribe-model',
+  fallbackModels: ['legacy-fallback/legacy-scribe-backup'],
+  persona: '旧 scribe persona：只维护文档。',
+  summary: '旧 scribe summary：文档回填。',
+}
+
+// 显式构造旧面板整表：scribe 的完整行来自字面量，不依赖它是否仍在当前内置表。
+function legacyFileConfig() {
+  const roles = {}
+  for (const name of BUILTIN_ROLE_NAMES) {
+    const role = DEFAULT_ROLES[name]
+    roles[name] = {
+      provider: role.provider,
+      model: role.model,
+      fallbackModels: [...role.fallbackModels],
+      persona: role.persona,
+      summary: role.summary,
+    }
+  }
+  roles.coder.persona = LEGACY_CODER_PERSONA
+  roles.scribe = { ...LEGACY_SCRIBE_ROW, fallbackModels: [...LEGACY_SCRIBE_ROW.fallbackModels] }
+  return { roles }
+}
+
+function legacyPanelRows() {
+  return Object.entries(legacyFileConfig().roles).map(([toolName, row]) => ({
+    toolName,
+    ...row,
+    fallbackModels: [...row.fallbackModels],
+  }))
+}
 
 let passed = 0
 function ok(label, fn) {
@@ -52,11 +89,14 @@ function ok(label, fn) {
 
 
 // --- mergeRoles ---
-ok('mergeRoles: 无配置 → 内置角色表（数量派生自 DEFAULT_ROLES）', () => {
-  const { roles, problems } = mergeRoles(undefined)
-  assert.equal(problems.length, 0)
-  assert.equal(roles.length, BUILTIN_COUNT)
-  assert.deepEqual(roles.map((r) => r.toolName), Object.keys(DEFAULT_ROLES))
+ok('mergeRoles: 无配置/零覆盖 → 精确 7 个内置角色，无 scribe', () => {
+  for (const input of [undefined, { roles: {} }]) {
+    const { roles, problems } = mergeRoles(input)
+    assert.deepEqual(problems, [])
+    assert.equal(roles.length, 7)
+    assert.deepEqual(roles.map((r) => r.toolName), BUILTIN_ROLE_NAMES)
+    assert.equal(roles.some((r) => r.toolName === 'scribe'), false)
+  }
 })
 
 ok('mergeRoles: 覆盖内置角色的模型（v0.5 起不再有 readonly 字段）', () => {
@@ -90,6 +130,26 @@ ok('mergeRoles: 自定义角色 + 非法角色被拒', () => {
   assert.ok(!roles.some((r) => r.toolName === 'my-role'))
   assert.ok(!roles.some((r) => r.toolName === 'broken'))
   assert.equal(problems.length, 3)
+})
+
+ok('mergeRoles: legacy custom scribe 完整保留，旧 coder persona 不自动迁移', () => {
+  const { roles, problems } = mergeRoles(legacyFileConfig())
+  assert.deepEqual(problems, [], '遗留 scribe 不得产生永久废弃警告')
+  assert.equal(roles.length, 8)
+  assert.deepEqual(roles.map((r) => r.toolName), [...BUILTIN_ROLE_NAMES, 'scribe'])
+  const scribe = roles.find((r) => r.toolName === 'scribe')
+  assert.equal(scribe.custom, true)
+  assert.equal(scribe.strict, true)
+  assert.equal(scribe.provider, LEGACY_SCRIBE_ROW.provider)
+  assert.equal(scribe.model, LEGACY_SCRIBE_ROW.model)
+  assert.equal(scribe.persona, LEGACY_SCRIBE_ROW.persona)
+  assert.equal(scribe.summary, LEGACY_SCRIBE_ROW.summary)
+  assert.deepEqual(scribe.fallbackModels, LEGACY_SCRIBE_ROW.fallbackModels)
+  const coder = roles.find((r) => r.toolName === 'coder')
+  assert.equal(coder.custom, false)
+  assert.equal(coder.strict, true)
+  assert.equal(coder.persona, LEGACY_CODER_PERSONA)
+  assert.notEqual(coder.persona, DEFAULT_ROLES.coder.persona)
 })
 
 ok('mergeRoles: file:// persona 传递为 personaFile，内联 persona 生效', () => {
@@ -269,6 +329,19 @@ ok('roleAnnouncement: 零角色 + 降级只输出在册状态与排障入口；�
   assert.equal(roleAnnouncement([], {}), '')
 })
 
+ok('roles: 内置表精确 7 人，scribe 已删除且 coder 路由/备用链不变', () => {
+  assert.deepEqual(Object.keys(DEFAULT_ROLES), BUILTIN_ROLE_NAMES)
+  assert.equal(Object.keys(DEFAULT_ROLES).length, 7)
+  assert.equal(Object.hasOwn(DEFAULT_ROLES, 'scribe'), false)
+  assert.equal(DEFAULT_ROLES.coder.provider, 'kimi-coding')
+  assert.equal(DEFAULT_ROLES.coder.model, 'k3.1-pro')
+  assert.deepEqual(DEFAULT_ROLES.coder.fallbackModels, [
+    'deepseek-account/deepseek-flash',
+    'deepseek-official/deepseek-flash',
+    'deepseek-official/deepseek-v4-pro',
+  ])
+})
+
 // --- v0.8/AC-13：多模态角色 vision 的绑定与安全约束 ---
 // 选型依据（两条独立证据，写进断言防止随手改坏）：
 //   ① 用户长期实践：omo `multimodal-looker` 长期跑 qwen3.8-flash；
@@ -298,6 +371,26 @@ ok('所有内置角色名都是合法工具名且唯一', () => {
   for (const n of names) assert.ok(TOOL_NAME_RE.test(n), n)
 })
 
+ok('roles: coder 编码与纯文档合同完整，混合任务边界和证据要求明确', () => {
+  const { summary, persona } = DEFAULT_ROLES.coder
+  for (const needle of ['编码执行', '文档回填、报告、spec 维护', '计划/规格', '简报', '证据']) {
+    assert.ok(summary.includes(needle), `coder summary 缺少「${needle}」：${summary}`)
+  }
+  for (const needle of [
+    '代码/测试任务仍严格按计划或规格路径执行',
+    '纯文档任务以简报为规格，不要求独立计划文件',
+    '目标文件、事实来源与风格要求',
+    '纯文档不改代码',
+    '混合任务只能改计划/简报允许的文件',
+    '事实性内容必须有出处',
+    '每步回填证据',
+    '不编造命令输出',
+    '遇到计划缺陷，停下来报告，不绕道',
+  ]) {
+    assert.ok(persona.includes(needle), `coder persona 缺少「${needle}」：${persona}`)
+  }
+})
+
 ok('roles: 内置 coder / planner 方法论中立（去 TDD/plans.md 字面）', () => {
   const { roles } = mergeRoles(undefined)
   const by = Object.fromEntries(roles.map((r) => [r.toolName, r]))
@@ -325,6 +418,21 @@ ok('roleAnnouncement: 包含每个角色与模型 + 0.2.1 委派语义（v0.6/A1
   assert.ok(text.includes('完成通知') || text.includes('完成时收到通知'), '必须说明完成通知语义')
   assert.ok(text.includes('description') && text.includes('子任务标题'), '必须要求 description 带模型并说明它会显示为子任务标题')
   assert.ok(text.includes(fallbackClaim), `公告必须准确限定备用链生效条件：${text}`)
+})
+
+ok('roleAnnouncement: 文档任务分流到 coder，纯文档以简报为规格', () => {
+  const text = roleAnnouncement(mergeRoles(undefined).roles)
+  for (const needle of [
+    '代码/测试',
+    '已有结构化计划或规格',
+    '未形成计划的可先派 planner',
+    '文档回填、报告、spec 维护也走 coder',
+    '纯文档任务以简报为规格，不要求独立计划文件',
+    '目标文件、事实来源与风格要求',
+    '不得先改派 planner',
+  ]) {
+    assert.ok(text.includes(needle), `公告缺少文档/实现分流「${needle}」：${text}`)
+  }
 })
 
 // --- v0.12：委派方法论（plans/v0.12-delegation-methodology.md）---
@@ -784,7 +892,7 @@ ok('init: 导出当前生效绑定为 JSONC 文本（不再落盘/不再作为�
   assert.ok(text.includes('"roles"'), text)
   assert.ok(text.includes('生成时间：2026-11-13'), text)
   assert.ok(text.includes('不再作为配置来源'), '导出文本必须说明它只是参考')
-  // 8 个内置角色全在，且每行带 provider/model
+  // 7 个内置角色全在，且每行带 provider/model
   for (const name of Object.keys(DEFAULT_ROLES)) assert.ok(text.includes(`"${name}"`), `导出必须包含 ${name}`)
   // 合法性：去掉注释后是合法 JSON
   const stripped = text.split('\n').filter((line) => !line.trim().startsWith('//')).join('\n')
@@ -978,7 +1086,7 @@ ok('command: /rg 纯函数——directive 不点名角色、message 形状、子
   const directive = buildRgDirective('任务 B')
   assert.ok(directive.includes('任务 B'))
   assert.ok(directive.includes('在册的角色'))
-  for (const name of ['analyst', 'planner', 'coder', 'reviewer', 'scout', 'scribe', 'vision', 'fallback']) {
+  for (const name of ['analyst', 'planner', 'coder', 'reviewer', 'scout', 'vision', 'fallback']) {
     assert.ok(!directive.includes(`\`${name}\``), `directive 不得点名 ${name}`)
   }
 
@@ -2345,9 +2453,9 @@ await okAsync('volatile: 300ms 防抖 + sameSection 短路——同值连发 0 �
   }
 })
 
-await okAsync('compose 干净环境（无第三方凭据、模型列表为空）→ 8 角色全在册、6 个降级到 deepseek-account（v0.11.4/AC-1）', async () => {
+await okAsync('compose 干净环境（无第三方凭据、模型列表为空）→ 7 角色全在册、5 个降级到 deepseek-account（v0.11.4/AC-1）', async () => {
   // 真机实测（隔离 DSH_HOME + 无任何密钥）暴露过：链上「模型不在广告列表」比主路由严格，
-  // 导致整条链不可用、6 个角色被剪枝。这条把「8/8 + 6 degraded」从真机证据变成离线锁。
+  // 导致整条链不可用、多个角色被剪枝。当前内置表把「7/7 + 5 degraded」锁成离线回归。
   const tmp = await mkdtemp(join(tmpdir(), 'dsh-rg-clean-'))
   const prevHome = process.env.DSH_HOME
   process.env.DSH_HOME = tmp
@@ -2362,10 +2470,10 @@ await okAsync('compose 干净环境（无第三方凭据、模型列表为空）
     })
     await apply(fake.ctx, { debounceMs: 1, maxWaitMs: 5 })
     const report = await waitForReport(reportPathOf(tmp), 8000)
-    assert.equal(report.registered.length, BUILTIN_COUNT, '干净环境也必须 8 个角色全在册')
+    assert.equal(report.registered.length, BUILTIN_COUNT, '干净环境也必须 7 个角色全在册')
     assert.deepEqual(report.invalid, [], '不得再因为模型列表为空而剪枝角色')
     const degraded = report.registered.filter((r) => r.degraded === true)
-    assert.equal(degraded.length, 6, `应有 6 个角色降级（qwen/kimi 系），实际 ${degraded.length}`)
+    assert.equal(degraded.length, 5, `应有 5 个角色降级（qwen/kimi 系），实际 ${degraded.length}`)
     for (const role of degraded) {
       assert.equal(role.provider, 'deepseek-account', `${role.toolName} 应降级到账号 provider`)
       assert.equal(role.model, 'deepseek-flash')
@@ -2486,29 +2594,29 @@ await okAsync('compose recompose 的角色校验：新表中未注册 provider �
     // 显式配置**不带链**（模拟 jsonc/旧面板）→ 决策 1「显式配置不自动降级」→ 该角色应被剪枝。
     // （携带链的情形由下一条 A-chain 用例覆盖：会降级而不是剪枝。）
     const ghost = base.roles.map((r) => {
-      if (r.toolName !== 'scribe') return r
+      if (r.toolName !== 'reviewer') return r
       const { fallbackModels: _dropped, ...rest } = { ...r, provider: 'ghost-provider' }
       return rest
     })
-    entry.setEnabled(true); entry.setRoles(ghost) // 面板保存一张把 scribe.provider 改成未注册值的表
+    entry.setEnabled(true); entry.setRoles(ghost) // 面板保存一张把 reviewer.provider 改成未注册值的表
     fake.fireVolatile()
     f.advance(300) // 防抖满 → recompose
     await waitForCond(() => fake.calls.plugin.length === BUILTIN_COUNT * 2, '重组装第二轮注册')
     await readReportWhen(tmp, (r) => typeof r.configSource === 'string' && r.configSource.includes('settings'))
     const report = JSON.parse(readFileSync(reportPathOf(tmp), 'utf8'))
     assert.equal(report.invalid.length, 1, JSON.stringify(report.invalid))
-    assert.equal(report.invalid[0].toolName, 'scribe')
+    assert.equal(report.invalid[0].toolName, 'reviewer')
     assert.ok(report.invalid[0].reason.includes('ghost-provider'), report.invalid[0].reason)
     // 剪枝原因不得再让用户去改 rolegroup.jsonc（v0.11 起它不生效），必须指向面板
     assert.equal(report.invalid[0].reason.includes('rolegroup.jsonc'), false,
       `剪枝原因不得再指向已废弃的配置文件：${report.invalid[0].reason}`)
     assert.ok(report.invalid[0].reason.includes('设置'), '剪枝原因必须指向设置面板')
-    assert.equal(report.registered.length, BUILTIN_COUNT - 1, 'scribe 被剪枝后剩 内置角色数 - 1 在册')
-    assert.ok(!report.registered.some((r) => r.toolName === 'scribe'))
-    // 记账正确性：内置角色数条旧 fiber + scribe 在重组装中新建又判 invalid 的 1 条 = N+1 次 dispose
+    assert.equal(report.registered.length, BUILTIN_COUNT - 1, 'reviewer 被剪枝后剩 内置角色数 - 1 在册')
+    assert.ok(!report.registered.some((r) => r.toolName === 'reviewer'))
+    // 记账正确性：内置角色数条旧 fiber + reviewer 在重组装中新建又判 invalid 的 1 条 = N+1 次 dispose
     assert.equal(fake.calls.disposes.length, BUILTIN_COUNT + 1, JSON.stringify(fake.calls.disposes.map((c) => c.toolName)))
-    assert.equal(fake.calls.disposes.filter((c) => c.toolName === 'scribe').length, 2, 'scribe 新旧两条 fiber 均须 dispose')
-    assert.ok(!fake.calls.announcements.at(-1).includes('`scribe`'), '末次公告不得再含被剪枝的 scribe')
+    assert.equal(fake.calls.disposes.filter((c) => c.toolName === 'reviewer').length, 2, 'reviewer 新旧两条 fiber 均须 dispose')
+    assert.ok(!fake.calls.announcements.at(-1).includes('`reviewer`'), '末次公告不得再含被剪枝的 reviewer')
     console.log(`    invalid[0]: ${JSON.stringify(report.invalid[0])}`)
   } finally {
     __setTestOverrides(undefined)
@@ -2984,7 +3092,7 @@ await okAsync('v0.6 剪枝路径：只有 deepseek-official 时 5 个角色按�
     const report = await waitForReport(reportPathOf(tmp), 8000)
     assert.deepEqual(report.invalid, [], '内置链应消化 provider 缺失，不剪枝')
     assert.equal(report.registered.length, BUILTIN_COUNT, '所有角色都应注册（不可用主路由走备用档）')
-    for (const name of ['analyst', 'planner', 'coder', 'reviewer', 'scribe', 'vision']) {
+    for (const name of ['analyst', 'planner', 'coder', 'reviewer', 'vision']) {
       const row = report.registered.find((r) => r.toolName === name)
       assert.equal(row.degraded, true, `${name} 必须标记为降级`)
       assert.equal(row.provider, 'deepseek-official', `${name} 必须落到 deepseek-official`)
@@ -2992,7 +3100,7 @@ await okAsync('v0.6 剪枝路径：只有 deepseek-official 时 5 个角色按�
     }
     assert.equal(report.registered.find((r) => r.toolName === 'scout').degraded, undefined, '主路由可用的角色不得标降级')
     assert.equal(presets.definitions.size, BUILTIN_COUNT, 'preset 全部保留（模型不属于 preset）')
-    assert.deepEqual(fake.calls.disposes.map((c) => c.toolName).sort(), ['analyst', 'coder', 'planner', 'reviewer', 'scribe', 'vision'],
+    assert.deepEqual(fake.calls.disposes.map((c) => c.toolName).sort(), ['analyst', 'coder', 'planner', 'reviewer', 'vision'],
       '降级角色重挂 fiber：旧 fiber 必须 dispose')
   } finally {
     __setTestOverrides(undefined)
@@ -3347,7 +3455,7 @@ await okAsync('controller: 起草后外部推进 revision（模拟他人保存�
   const face = controller.inject()
   face.editRole('coder', 'model', 'k3-x')
   const external = SECTION_ALL()
-  external.roles.find((r) => r.toolName === 'scribe').model = 'other-model'
+  external.roles.find((r) => r.toolName === 'reviewer').model = 'other-model'
   scope.advanceExternal(external)
   let proj = face.hooks.rolegroupCard.getSnapshot()
   assert.equal(proj.conflicted, true, 'revision 漂移必须置 conflicted')
@@ -3389,11 +3497,11 @@ await okAsync('controller: catalog 懒加载 + 合并——ready/partial、已�
 
 // --- v0.8：接管态面板显示**整张生效表**（未列出的内置角色补成普通行，携带内置备用链）---
 ok('controller: 接管态 rows = 整张生效表（含未覆盖的内置角色，带内置路由与备用链）（v0.8/AC-1）', () => {
-  const seven = SECTION_ALL().roles.filter((r) => r.toolName !== 'vision') // 模拟老用户：面板只写了 7 行
-  const scope = makeFakeScope({ value: { roles: seven, enabled: true }, base: SECTION_ALL() })
+  const withoutVision = SECTION_ALL().roles.filter((r) => r.toolName !== 'vision') // 模拟老用户：当前 7 行里只覆盖 6 行
+  const scope = makeFakeScope({ value: { roles: withoutVision, enabled: true }, base: SECTION_ALL() })
   const snap = new RolegroupCardController(scope, IDLE_CTX()).inject().hooks.rolegroupCard.getSnapshot()
   assert.equal(snap.takeover, true)
-  assert.equal(snap.rows.length, BUILTIN_COUNT, '接管态必须显示整张生效表（7 覆盖 + 1 内置补全）')
+  assert.equal(snap.rows.length, BUILTIN_COUNT, '接管态必须显示整张生效表（6 覆盖 + 1 内置补全）')
   assert.deepEqual(snap.rows.map((r) => r.toolName), Object.keys(DEFAULT_ROLES), '顺序按内置表')
   const vision = snap.rows.find((r) => r.toolName === 'vision')
   assert.equal(vision.provider, 'qwen-token-plan-cn')
@@ -3427,9 +3535,9 @@ ok('controller: 历史遗留的「fallbackModels 字段缺失」内置行会被�
 })
 
 ok('controller: 保存整表时**每行都带 fallbackModels**（显式配置不再丢链）（v0.8/AC-2）', async () => {
-  const seven = SECTION_ALL().roles.filter((r) => r.toolName !== 'vision')
+  const withoutVision = SECTION_ALL().roles.filter((r) => r.toolName !== 'vision')
   const calls = []
-  const scope = makeFakeScope({ value: { roles: seven, enabled: true }, base: SECTION_ALL() })
+  const scope = makeFakeScope({ value: { roles: withoutVision, enabled: true }, base: SECTION_ALL() })
   scope.mutate = async (ops, revision) => { calls.push({ ops, revision }); return revision + 1 }
   const controller = new RolegroupCardController(scope, IDLE_CTX())
   const face = controller.inject()
@@ -3461,6 +3569,35 @@ ok('controller: 自定义角色追加在内置之后；未接管时不做补全�
   // 未接管：rows 来自 host 快照预填（本来就是整张表），不得再补一遍
   const plain = new RolegroupCardController(makeFakeScope({ value: SECTION_ALL(), base: SECTION_ALL() }), IDLE_CTX())
   assert.equal(plain.inject().hooks.rolegroupCard.getSnapshot().rows.length, BUILTIN_COUNT)
+})
+
+ok('controller: 遗留 scribe 作为自定义行保留、旧 coder persona 不变且零自动 mutate', () => {
+  const rows = legacyPanelRows()
+  const before = JSON.stringify(rows)
+  const scope = makeFakeScope({ value: { enabled: true, roles: rows }, base: SECTION_ALL() })
+  const face = new RolegroupCardController(scope, IDLE_CTX()).inject()
+  let proj = face.hooks.rolegroupCard.getSnapshot()
+  assert.equal(proj.rows.length, 8)
+  assert.deepEqual(proj.rows.map((r) => r.toolName), [...BUILTIN_ROLE_NAMES, 'scribe'])
+  const scribe = proj.rows.at(-1)
+  assert.equal(scribe.isCustom, true)
+  assert.equal(scribe.provider, LEGACY_SCRIBE_ROW.provider)
+  assert.equal(scribe.model, LEGACY_SCRIBE_ROW.model)
+  assert.equal(scribe.persona, LEGACY_SCRIBE_ROW.persona)
+  assert.equal(scribe.summary, LEGACY_SCRIBE_ROW.summary)
+  assert.deepEqual(scribe.fallbackModels, LEGACY_SCRIBE_ROW.fallbackModels)
+  assert.equal(proj.rows.find((r) => r.toolName === 'coder').persona, LEGACY_CODER_PERSONA)
+  assert.equal(scope.calls.mutate.length, 0, '构造与投影不得自动迁移配置')
+  assert.equal(scope.calls.unset.length, 0)
+  assert.equal(JSON.stringify(rows), before, '投影不得改写遗留输入行')
+
+  face.selectRole('scribe')
+  face.removeRole('scribe')
+  proj = face.hooks.rolegroupCard.getSnapshot()
+  assert.deepEqual(proj.rows.map((r) => r.toolName), BUILTIN_ROLE_NAMES,
+    'legacy scribe 必须走自定义删除路径，不得被内置行保护挡住')
+  assert.equal(proj.dirty, true)
+  assert.equal(scope.calls.mutate.length, 0, '删除只起草稿，不自动保存')
 })
 
 ok('client-card: 模型不可用时不得断言「不支持推理档位」（v0.11.6/AC-7）', async () => {
@@ -3498,7 +3635,7 @@ await okAsync('controller: restoreOfficial = 零覆盖接管（只写 enabled=tr
   assert.deepEqual(scope.calls.mutate[0].ops, [
     { op: 'set', path: ['enabled'], value: true },
     { op: 'set', path: ['roles'], value: [] },
-  ], '恢复官方推荐 = 零覆盖接管；不得把 8 行模型名抄进配置（否则以后内置默认变了也不跟随）')
+  ], '恢复官方推荐 = 零覆盖接管；不得把 7 行模型名抄进配置（否则以后内置默认变了也不跟随）')
   const proj = face.hooks.rolegroupCard.getSnapshot()
   assert.equal(proj.mode, 'official', '零覆盖接管后投影必须是 official')
 })
@@ -3523,6 +3660,9 @@ ok('controller: projection.mode 两态（official / custom）+ overrides 计数�
   const official = modeOf({ ...section, enabled: true, roles: [] })
   assert.equal(official.mode, 'official', '接管 + 零覆盖 = 跟随官方推荐')
   assert.equal(official.overrides, 0)
+  assert.equal(official.rows.length, 7)
+  assert.deepEqual(official.rows.map((r) => r.toolName), BUILTIN_ROLE_NAMES)
+  assert.equal(official.rows.some((r) => r.toolName === 'scribe'), false)
   const custom = modeOf({ ...section, enabled: true })
   assert.equal(custom.mode, 'custom', '接管 + 有行 = 面板自定义')
   assert.equal(custom.overrides, section.roles.length)
@@ -3551,7 +3691,7 @@ function assertRoleSelection(proj) {
   }
 }
 
-ok('role-settings-ui-0.13.0/T1-1: 默认 analyst，8 个内置角色均可选择且表单数据不串（AC-01）', () => {
+ok('role-settings-ui-0.13.0/T1-1: 默认 analyst，7 个内置角色均可选择且表单数据不串（AC-01）', () => {
   const section = SECTION_ALL()
   const face = new RolegroupCardController(
     makeFakeScope({ value: section, base: SECTION_ALL() }), IDLE_CTX(),
@@ -3592,7 +3732,7 @@ ok('role-settings-ui-0.13.0/T1-2: analyst/coder 草稿跨切换保留，select �
   assert.equal(proj.rows.find((row) => row.toolName === 'analyst').summary, 'analyst draft')
   assert.equal(proj.dirtyRoleCount, 2)
   face.discard()
-  face.selectRole('scribe')
+  face.selectRole('vision')
   assert.equal(face.hooks.rolegroupCard.getSnapshot().dirty, false)
 })
 
@@ -3978,7 +4118,7 @@ await okAsync('role-settings-ui-0.13.0/T3-3: SettingsConflictError 与等待中 
   face.editRole('coder', 'summary', 'revision drift')
   const deferred = deferMutation(scope, { commitOnResolve: false })
   const savingPromise = face.save()
-  scope.advanceExternal({ ...SECTION_ALL(), roles: SECTION_ALL().roles.map((row) => row.toolName === 'scribe'
+  scope.advanceExternal({ ...SECTION_ALL(), roles: SECTION_ALL().roles.map((row) => row.toolName === 'reviewer'
     ? { ...row, summary: 'external change' } : row) })
   deferred.resolve()
   await savingPromise
@@ -4007,12 +4147,12 @@ await okAsync('role-settings-ui-0.13.0/T3-4: 本地非法字段给 validation er
 await okAsync('role-settings-ui-0.13.0/T3-5: 起草后不可写仍显示同一草稿，恢复可写后可保存（AC-12）', async () => {
   const scope = makeFakeScope({ value: SECTION_ALL(), base: SECTION_ALL() })
   const face = new RolegroupCardController(scope, IDLE_CTX()).inject()
-  face.selectRole('scribe')
-  face.editRole('scribe', 'summary', 'writable draft')
+  face.selectRole('reviewer')
+  face.editRole('reviewer', 'summary', 'writable draft')
   scope.setWritable(false)
   let proj = face.hooks.rolegroupCard.getSnapshot()
   assert.equal(proj.writable, false)
-  assert.equal(proj.selectedToolName, 'scribe')
+  assert.equal(proj.selectedToolName, 'reviewer')
   assert.equal(proj.selectedRow.summary, 'writable draft')
   await face.save()
   assert.equal(scope.calls.mutate.length, 0)
@@ -4174,7 +4314,7 @@ await okAsync('role-settings-ui-0.13.0/T3-11: success 后新草稿遇外部不�
   assert.equal(proj.dirty, false)
   assert.equal(proj.succeeded, true)
   const external = { ...SECTION_ALL(), enabled: true }
-  external.roles = external.roles.map((row) => row.toolName === 'scribe'
+  external.roles = external.roles.map((row) => row.toolName === 'reviewer'
     ? { ...row, summary: 'external different value' } : row)
   scope.advanceExternal(external)
   proj = face.hooks.rolegroupCard.getSnapshot()
@@ -4298,7 +4438,7 @@ await okAsync('controller: 推理档位按模型目录校验——非法值标�
 
 await okAsync('controller: provider 未注册 → routeGaps + 一键补齐到默认/首个可用模型；无缺口时按钮不渲染（fill/AC-1）', async () => {
   // v0.11：接管态显示整张表（内置补全），所以缺口 = 所有 provider 不在目录里的内置角色。
-  // 目录里给 deepseek + kimi，缺的只有 qwen → 缺口应恰好是 4 个 qwen 角色。
+  // 目录里给 deepseek + kimi，缺的只有 qwen → 缺口应恰好是 3 个 qwen 角色。
   const mkCatalog = (withDefault) => ({
     groups: [
       { id: 'deepseek-official', name: 'DeepSeek', models: [{ id: 'deepseek-flash', name: 'deepseek-flash' }, { id: 'deepseek-v4-pro', name: 'deepseek-v4-pro' }] },
@@ -4318,11 +4458,11 @@ await okAsync('controller: provider 未注册 → routeGaps + 一键补齐到默
   const unsubscribe = face.hooks.rolegroupCard.subscribe(() => {})
   await flushMicrotasks()
   let proj = face.hooks.rolegroupCard.getSnapshot()
-  assert.deepEqual(proj.routeGaps.map((g) => g.toolName), ['analyst', 'reviewer', 'scribe', 'vision'],
-    '只标 provider 未注册的行（qwen 系 4 个）')
+  assert.deepEqual(proj.routeGaps.map((g) => g.toolName), ['analyst', 'reviewer', 'vision'],
+    '只标 provider 未注册的行（qwen 系 3 个）')
   face.fillUnavailableRoutes()
   proj = face.hooks.rolegroupCard.getSnapshot()
-  for (const name of ['analyst', 'reviewer', 'scribe', 'vision']) {
+  for (const name of ['analyst', 'reviewer', 'vision']) {
     const row = proj.rows.find((r) => r.toolName === name)
     assert.equal(row.provider, 'deepseek-official', `${name} 必须补到已注册 provider`)
     assert.equal(row.model, 'deepseek-v4-pro', `${name} 必须优先用部署默认路由`)
@@ -4465,13 +4605,32 @@ await okAsync('docs: MODELS 表 = 内置默认（单一事实源）+ 中英一�
       assert.equal(doc.md.includes(banned), false, `${file} 面向用户，不得出现内部实现细节「${banned}」`)
     }
   }
-  // AC-6：README 里的角色数/测试数必须跟着代码走
+  // AC-6：README 里的角色数/测试数必须跟着代码走；版本徽章与 release 0.14.0 一致。
   const zhReadme = readFileSync(join(root, 'README.md'), 'utf8')
   assert.ok(zhReadme.includes(`${BUILTIN_COUNT} 个在册角色`), `README 的 doctor 示例必须写 ${BUILTIN_COUNT} 个在册角色`)
-  assert.ok(!/7 个(在册角色|「角色)/.test(zhReadme), 'README 不得残留「7 个角色」的旧数字')
+  assert.ok(!/8 个(在册角色|「角色)/.test(zhReadme), 'README 不得残留「8 个角色」的旧数字')
   assert.ok(!zhReadme.includes('156 项'), 'README 不得残留 156 项测试的旧数字')
   const enReadme = readFileSync(join(root, 'README.en.md'), 'utf8')
   assert.ok(!/156 cases/.test(enReadme), 'README.en.md 不得残留 156 cases')
+  for (const [file, md] of [['README.md', zhReadme], ['README.en.md', enReadme]]) {
+    assert.ok(md.includes('badge/roles-7-0f766e'), `${file} 的 roles badge 必须是 7`)
+    assert.ok(md.includes('alt="7 roles"'), `${file} 的 roles badge alt 必须是 7`)
+    assert.equal(md.includes('badge/roles-8-0f766e'), false, `${file} 不得保留 8 人 badge`)
+    assert.equal(md.includes('alt="8 roles"'), false, `${file} 不得保留 8 人 badge alt`)
+    assert.ok(md.includes('badge/version-0.14.0-4D6BFE'), `${file} 的版本徽章必须随 release 更新`)
+  }
+  assert.ok(zhReadme.includes('本文描述 **0.14.0**'), '中文顶部版本必须随 release 更新')
+  assert.ok(enReadme.includes('This README describes **0.14.0**'), '英文顶部版本必须随 release 更新')
+  assert.ok(zhReadme.includes('文档回填、报告、spec 维护也走 `coder`'), '中文 README 必须写清文档改道')
+  assert.ok(zhReadme.includes('纯文档任务以简报为规格') && zhReadme.includes('目标文件、事实来源与风格要求'),
+    '中文 README 必须写清纯文档简报合同')
+  assert.ok(zhReadme.includes('旧 coder persona 不自动更新'), '中文 README 必须写清旧 coder 覆盖不迁移')
+  assert.ok(enReadme.includes('Documentation backfill, reports, and spec maintenance also go to `coder`'),
+    '英文 README 必须写清文档改道')
+  assert.ok(enReadme.includes('a documentation-only brief is the spec')
+    && enReadme.includes('target files, factual sources, and style requirements'),
+    '英文 README 必须写清纯文档简报合同')
+  assert.ok(enReadme.includes('an old coder persona is not updated automatically'), '英文 README 必须写清旧 coder 覆盖不迁移')
   // AC-7：写作风格笔记是本机文件，不得入库
   assert.equal(existsSync(join(root, 'STYLE.md')), false, 'STYLE.md 不得出现在仓库里（应放 AGENTS.local.md）')
 })
@@ -4540,16 +4699,17 @@ await okAsync('T4：中英 README 与最新变更块同步备用链、预警和�
   assert.match(enReadme, /degraded and model-unadvertised warnings can coexist, and preflight risk names the actual fallback route/)
   assert.match(zhReadme, /无法复现的按 UNVERIFIED 处理/)
   assert.match(enReadme, /unreproducible facts are marked UNVERIFIED/)
-  // 开发期读 Unreleased；定版后没有该标题时读首个版本块，避免 release 流程把文档断言卡死。
-  // 开发期读 Unreleased；定版后没有该标题时读首个版本块，避免 release 流程把文档断言卡死。
+  // 开发期最新块是 Unreleased，定版后是版本号；两种标题都必须锁住本变更的 Breaking 内容。
   const unreleasedHeading = changelog.indexOf('## [Unreleased]')
   const firstHeading = unreleasedHeading === -1 ? changelog.indexOf('## [') : unreleasedHeading
   assert.notEqual(firstHeading, -1, 'CHANGELOG 必须至少有一个变更块')
   const nextHeading = changelog.indexOf('\n## [', firstHeading + 4)
   const currentChanges = changelog.slice(firstHeading, nextHeading === -1 ? changelog.length : nextHeading)
-  // 最新块内容随版本演进（0.12.0 fiber/preset → 0.12.1 modelSelectionSettings），
-  // 断言只锁「最新块非空且含 ###」，具体条目由各自版本的专项断言把关。
-  assert.ok(currentChanges.includes('###'), '最新变更块必须含 Added/Changed/Fixed 分节')
+  assert.ok(currentChanges.includes('### Breaking'), '最新变更块必须登记内置 scribe 合并的 Breaking 变更')
+  for (const needle of ['内置 `scribe` 并入 `coder`', '8 个降为 7 个', '旧 coder persona 不自动更新']) {
+    assert.ok(currentChanges.includes(needle), `CHANGELOG 最新变更块缺少「${needle}」`)
+  }
+  assert.ok(currentChanges.includes('Built-in `scribe` is merged into `coder`'), '最新变更块末尾必须附英文摘要')
 })
 
 await okAsync('公开面卫生：追踪文件不得来自过程档案目录、不得含个人绝对路径（公开面纪律）', async () => {
@@ -4741,8 +4901,10 @@ ok('client-card: 双栏工作区含两个滚动区，savebar 在正常流内（l
 await okAsync('client-bundle: 重建产物仍满足 wrapper 形状且内联 v0.4 注册痕迹（v0.4/AC-17）', async () => {
   const { execFileSync } = await import('node:child_process')
   const repoRoot = fileURLToPath(new URL('..', import.meta.url))
+  const bundlePath = join(repoRoot, 'lib/client.js')
   execFileSync(process.execPath, [join(repoRoot, 'scripts/build-client.mjs')], { stdio: 'pipe' })
-  const bundle = readFileSync(join(repoRoot, 'lib/client.js'), 'utf8')
+  const bundle = readFileSync(bundlePath, 'utf8')
+  assert.ok(bundle === CHECKED_IN_CLIENT_BUNDLE, '提交的 lib/client.js 必须与当前源码重建结果逐字一致；改了 roles/client 源码后不得漏跑 build:client')
   const lines = bundle.trimEnd().split('\n')
   assert.ok(lines[0].startsWith('window.__ModuleLoader__.load({'), `首行须以 wrapper 开头，实为: ${lines[0]}`)
   assert.ok(/id:\s*["']dsh-rolegroup["']/.test(bundle), '产物须含 id: "dsh-rolegroup"（单引号等价形式亦可）')
@@ -4912,7 +5074,7 @@ await okAsync('client-bundle: 真实产物的头部渲染出「角色配置 v<�
     ...baseProjection,
     takeover: true,
     mode: 'custom',
-    overrides: 8,
+    overrides: 7,
   })
   assert.ok(takeoverNodes.some((node) => collectTexts(node).join('').includes(zh.statusCustom)), '自定义态必须渲染自定义状态行')
   assert.ok(takeoverNodes.some((node) => textOf(node) === zh.emptyTakeover), '接管态空表必须渲染接管空态')
@@ -5014,7 +5176,7 @@ function makeRenderProjection() {
   }
 }
 
-ok('role-settings-ui-0.13.0/T4-1: 真实产物渲染 8 行单列表与单角色表单，coder 点击只 select（AC-01/14）', () => {
+ok('role-settings-ui-0.13.0/T4-1: 真实产物渲染 7 行单列表与单角色表单，coder 点击只 select（AC-01/14）', () => {
   const { nodes, calls } = renderRoleCard(makeRenderProjection())
   const selectors = nodes.filter((node) => node.props?.className?.includes('dsh-rg-roleSelect'))
   assert.equal(selectors.length, BUILTIN_COUNT)
@@ -5251,7 +5413,7 @@ ok('role-settings-ui-0.13.0/T4-10: 双滚动区外置 savebar，CSS 有窄屏规
   assert.ok(narrow.includes('.dsh-rg-roleList{display:flex;flex-wrap:wrap'),
     '窄容器下角色条必须换行，不能把后面的角色截在滚动边缘外')
   assert.ok(narrow.includes('.dsh-rg-roleSelect .dsh-rg-chip{display:none}'),
-    '窄容器下必须隐藏冗余的「内置角色」标签，否则 8 个角色挤不进可见区域')
+    '窄容器下必须隐藏冗余的「内置角色」标签，否则 7 个角色挤不进可见区域')
   assert.ok(narrow.includes('.dsh-rg-basicFields{grid-template-columns:minmax(0,1fr)}'),
     '窄容器下基本信息必须单列，摘要才读得出整句')
   assert.equal(card.includes('position:fixed'), false)

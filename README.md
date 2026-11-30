@@ -11,16 +11,16 @@
 </p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/dsh-rolegroup"><img src="https://img.shields.io/badge/version-0.13.0-4D6BFE" alt="version 0.13.0"></a>
+  <a href="https://www.npmjs.com/package/dsh-rolegroup"><img src="https://img.shields.io/badge/version-0.14.0-4D6BFE" alt="version 0.14.0"></a>
   <a href="https://www.npmjs.com/package/dsh-rolegroup"><img src="https://img.shields.io/npm/dm/dsh-rolegroup?label=downloads" alt="npm downloads"></a>
   <a href="LICENSE"><img src="https://img.shields.io/npm/l/dsh-rolegroup" alt="MIT"></a>
   <img src="https://img.shields.io/badge/dsh-%E2%89%A50.2.1--rc.1-4D6BFE" alt="dsh >= 0.2.1-rc.1">
-  <img src="https://img.shields.io/badge/roles-8-0f766e" alt="8 roles">
+  <img src="https://img.shields.io/badge/roles-7-0f766e" alt="7 roles">
 </p>
 
 > 社区维护的 DeepSeek Harness（dsh）插件，不是 DeepSeek 官方产品。
 >
-> 本文描述 **0.13.0**。要求 dsh **≥ 0.2.1-rc.1**（实测 0.2.2-rc.5）；设置页导航图标只在 dsh ≥ 0.2.2-rc.5 上显示，其余功能不受影响。
+> 本文描述 **0.14.0**。要求 dsh **≥ 0.2.1-rc.1**（实测 0.2.2-rc.5）；设置页导航图标只在 dsh ≥ 0.2.2-rc.5 上显示，其余功能不受影响。
 
 ## 目录
 
@@ -38,7 +38,7 @@
 
 dsh-rolegroup 把「这类活该用哪个模型」从每次委派里拿出来，固化成一个角色：名字、provider/model、persona 写一次，之后按角色名调用。
 
-- **角色即工具名**：内置 8 个角色，`analyst` / `planner` / `coder` / `reviewer` / `scout` / `scribe` / `vision` / `fallback`；委派时直接调用角色名，不用再写 `provider`/`model`。
+- **角色即工具名**：内置 7 个角色，`analyst` / `planner` / `coder` / `reviewer` / `scout` / `vision` / `fallback`；委派时直接调用角色名，不用再写 `provider`/`model`。
 - **一次绑定，多处复用**：角色配置包含主路由、推理档位、备用链和 persona；换模型只改配置，不用改调用方。
 - **两层配置**：内置表（出厂默认）+ 设置面板覆盖；面板保存只对新会话生效，进行中的会话不受影响。
 - **可降级、可诊断**：内置角色带 DeepSeek 备用链；`/rolegroup doctor` 逐项列出实际路由、可用性和修复建议。
@@ -115,7 +115,7 @@ home 层不会被 profile 重写覆盖，但不会出现在「已安装」组，
 dsh --profile web --dump-config | grep -A1 dsh-rolegroup   # 应出现 - id: dsh-rolegroup
 ```
 
-重启 `dsh web`，开一个新会话。工具列表里应该出现 8 个角色工具；也可以在新会话里跑 `/rolegroup doctor`。
+重启 `dsh web`，开一个新会话。工具列表里应该出现 7 个角色工具；也可以在新会话里跑 `/rolegroup doctor`。
 
 ### 按角色委派
 
@@ -131,7 +131,7 @@ dsh --profile web --dump-config | grep -A1 dsh-rolegroup   # 应出现 - id: dsh
 
 ## 3. 内置角色
 
-没有任何覆盖时，插件会注册这 8 个角色。下表是内置初值，可以在面板里覆盖。
+没有任何覆盖时，插件会注册这 7 个角色。下表是内置初值，可以在面板里覆盖。
 
 表里只写**模型名称**：同一个模型往往有多条路由（订阅套餐、按量计费、聚合网关），具体 provider 由你的配置决定。内置默认绑定指向内置表里的 provider（作者的订阅），在你的机器上可用 `/rolegroup init` 生成一套本机可用的路由，或在面板里直接改。模型 ID 与实际生效路由以 `/rolegroup doctor` 为准。
 
@@ -139,10 +139,9 @@ dsh --profile web --dump-config | grep -A1 dsh-rolegroup   # 应出现 - id: dsh
 |---|---|---|
 | `analyst` | Qwen4 Max | 需求澄清、路径分类、方案评审（做不做/怎么做）、架构决策 |
 | `planner` | Kimi K3.1 Pro | 计划设计：文件结构、任务拆分、接口契约、计划文档落笔 |
-| `coder` | Kimi K3.1 Pro | 编码执行：按计划/规格文档步骤实现并回填证据 |
+| `coder` | Kimi K3.1 Pro | 编码执行，以及文档回填、报告、spec 维护：代码/测试按计划/规格路径执行，纯文档以简报为规格 |
 | `reviewer` | Qwen3.8 Flash | 收口审查：逐项核对验收标准与证据（做没做到） |
 | `scout` | DeepSeek V4.1 Flash | 探索定位、批量搜索（返回 `文件:行号` 证据） |
-| `scribe` | Qwen3.8 Flash | 文档回填、报告、spec 维护 |
 | `vision` | Qwen3.8 Flash | 看图：图片分析、UI 评审、原型识别、OCR（**要求绑定模型支持图片输入**） |
 | `fallback` | DeepSeek V4.1 Flash | 未分类的轻量任务兜底 |
 
@@ -161,7 +160,9 @@ dsh --profile web --dump-config | grep -A1 dsh-rolegroup   # 应出现 - id: dsh
 
 备用链仅在角色配置提供 fallbackModels 时生效；显式配置的角色没写这个字段时，不继承内置链。降级与模型未广告预警可并存，预检风险使用实际备用路由。
 
-代码定位与事实取证用 `scout`；带验收标准的收口核对用 `reviewer`；设计判断用 `analyst`。实现任务已有结构化计划或规格时用 `coder`（路径随简报给出），未形成计划的可先派 `planner`。
+代码定位与事实取证用 `scout`；带验收标准的收口核对用 `reviewer`；设计判断用 `analyst`。代码/测试任务已有结构化计划或规格时用 `coder`（路径随简报给出），未形成计划的可先派 `planner`。
+
+文档回填、报告、spec 维护也走 `coder`；纯文档任务以简报为规格，不要求独立计划文件，简报必须给目标文件、事实来源与风格要求，不要先改派 `planner`。纯文档任务不改代码；混合任务只改计划或简报允许的文件。
 
 #### 与规格驱动工作流配合
 
@@ -177,8 +178,10 @@ dsh --profile web --dump-config | grep -A1 dsh-rolegroup   # 应出现 - id: dsh
 
 | 层 | 内容 | 什么时候用 |
 |---|---|---|
-| 内置表 | 8 个角色的出厂绑定 | 不配置时直接可用 |
+| 内置表 | 7 个角色的出厂绑定 | 不配置时直接可用 |
 | 面板覆盖 | 「设置 → 角色配置」保存的整张表 | 改 provider/model/persona |
+
+没有覆盖，或点「恢复官方推荐」写入 `enabled=true` + `roles=[]` 时，当前内置表是 7 个角色。已经保存的旧整表不会被自动改写：其中的 `scribe` 作为自定义角色保留，路由、persona、summary 和备用链原样保留；旧 coder persona 不自动更新。
 
 ### 备用模型链
 
@@ -230,7 +233,7 @@ dsh --profile web --dump-config | grep -A1 dsh-rolegroup   # 应出现 - id: dsh
 ```
 
 ```
-dsh-rolegroup doctor — 8 个在册角色
+dsh-rolegroup doctor — 7 个在册角色
 analyst  qwen-token-plan-cn/qwen4-max    ✅  ✅
 planner  kimi-coding/k3.1-pro              ✅  ✅
 …

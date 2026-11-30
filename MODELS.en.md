@@ -9,7 +9,6 @@ This page lists the officially recommended model for each role.
 | `coder` | `k3.1-pro` |
 | `reviewer` | `qwen3.8-flash` |
 | `scout` | `deepseek-flash` |
-| `scribe` | `qwen3.8-flash` |
 | `vision` | `qwen3.8-flash` |
 | `fallback` | `deepseek-flash` |
 
