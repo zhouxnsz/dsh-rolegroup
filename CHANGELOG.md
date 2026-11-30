@@ -9,6 +9,25 @@
 
 ---
 
+## [Unreleased]
+
+### Added
+
+- 角色行新增可选 `teamCompatible`，默认关闭；设置面板可按角色勾选。开启后角色 preset 只保留 delegation 直接子行的 control 并强制 `interrupt:false`，派生委派工具不保留，`maxDepth:1` 不变；公告只对成功注册的 opt-in 角色标记 Team-compatible。
+- 配置、合并、section 与客户端草稿支持该字段 round-trip；`false` 与缺省同形，只序列化显式 `true`。
+
+### Changed
+
+- 根 Team mode 决定是否提供 `team_task_*`；非 Team 会话仍承担 control schema 成本。README 中英补充逐角色开启条件、control 缺失处理与消息权限边界，并保留 Team modelSelection、启动/重组装备用链、doctor 三态和 `init` 仅导出器的说明。
+
+### Fixed
+
+- `null` 等可穿过 schema 的非法值不再被面板投影静默吞掉，`mergeRoles` 只跳过对应角色；string/number 仍由 schema 拒绝。默认 preset 缺 control 时仅该 opt-in 角色失败并给出修复建议，不自动补 control，也不注册半成品。
+
+Adds opt-in per-role Team compatibility with a settings checkbox and conditional control-only presets. Clarifies root Team mode, startup/recomposition fallback timing, diagnostics, export-only init, and message permission boundaries. Invalid flag values and missing control now produce role-scoped diagnostics where the existing configuration path permits it, without silent projection loss or partial registration.
+
+---
+
 ## [0.14.0] — 2026-11-30
 
 ### Breaking

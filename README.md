@@ -46,11 +46,11 @@ dsh-rolegroup 把「这类活该用哪个模型」从每次委派里拿出来，
 
 | | 输入 | 它负责 | 限制 |
 |---|---|---|---|
-| 裸 `subagent` | 每次手写 provider/model | 无 | 每次都要记模型名 |
-| **智能体团队**（Agent Teams，官方） | 任务 DAG / 名单 | 分工、依赖、多轮协作 | teammate 继承 root 模型，不能逐成员绑模型 |
+| 裸 `subagent` | 默认继承父路由，也可手写 provider/model | 无 | 每次自定义都要重新选择路由 |
+| **智能体团队**（Agent Teams，官方） | 任务 DAG / 名单 | 分工、依赖、多轮协作 | 逐成员指定 provider/model 需开启 Subagent 模型选择并配置会话允许路由 |
 | **dsh-rolegroup** | 一次定义角色 | 这类活交给哪个模型 | 只做单次专家委派，不负责编排 |
 
-三者不冲突。智能体团队负责编排，rolegroup 负责单次委派的模型选择，两者可以在同一部署里同时使用。常见做法是把贵活和便宜活分开：`reviewer` 用便宜模型，`coder` 用强模型，编排还是交给智能体团队。
+rolegroup 把固定路由、persona/preset、备用链和诊断按角色打包，之后用角色名即可复用，不必每次重新选择。三者不冲突。智能体团队负责编排，rolegroup 负责单次委派的模型选择，两者可以在同一部署里同时使用。常见做法是把贵活和便宜活分开：`reviewer` 用便宜模型，`coder` 用强模型，编排还是交给智能体团队。
 
 <details>
 <summary><b>边界：我们明确不做什么</b></summary>
@@ -133,7 +133,7 @@ dsh --profile web --dump-config | grep -A1 dsh-rolegroup   # 应出现 - id: dsh
 
 没有任何覆盖时，插件会注册这 7 个角色。下表是内置初值，可以在面板里覆盖。
 
-表里只写**模型名称**：同一个模型往往有多条路由（订阅套餐、按量计费、聚合网关），具体 provider 由你的配置决定。内置默认绑定指向内置表里的 provider（作者的订阅），在你的机器上可用 `/rolegroup init` 生成一套本机可用的路由，或在面板里直接改。模型 ID 与实际生效路由以 `/rolegroup doctor` 为准。
+表里只写**模型名称**：同一个模型往往有多条路由（订阅套餐、按量计费、聚合网关），具体 provider 由你的配置决定。内置默认绑定指向内置表里的 provider（作者的订阅），可以在面板里按本机路由调整。模型 ID 与实际生效路由以 `/rolegroup doctor` 为准。
 
 | 角色 | 内置绑定模型 | 职责 |
 |---|---|---|
@@ -155,7 +155,7 @@ dsh --profile web --dump-config | grep -A1 dsh-rolegroup   # 应出现 - id: dsh
 
 - 简报至少写：背景、目标、约束、验收、已知事实（文件:行号）、待核验命题；
 - 事实性结论必须有可核验依据：代码事实给文件:行号，运行结果给命令与输出，图片给区域/坐标，外部事实给原始来源；引用逐字，无法复现的按 UNVERIFIED 处理；
-- 不要预设结论分布（不要写「应该全真/应该有问题」）。2026-11-16 的对照显示，这种写法会让 `analyst` 把部分成立的命题压成 `TRUE` 并编造引用；中性简报逐字准确。
+- 不要预设结论分布（不要写「应该全真/应该有问题」）；要求逐项判定并给出证据。
 - 子任务结论是输入，不是裁决；主模型要抽查引用，重结论轻证据的回报不要直接采纳。
 
 备用链仅在角色配置提供 fallbackModels 时生效；显式配置的角色没写这个字段时，不继承内置链。降级与模型未广告预警可并存，预检风险使用实际备用路由。
@@ -195,6 +195,20 @@ dsh --profile web --dump-config | grep -A1 dsh-rolegroup   # 应出现 - id: dsh
 }
 ```
 
+主路由与 `fallbackModels` 在启动时、或面板变更触发重组装时解析；需要降级时会重挂角色工具与 preset。子任务开始执行后，429、timeout、流中断都不会自动换模型重试。
+
+### Team 兼容（按角色开启）
+
+`teamCompatible` 按角色 opt-in，默认关闭；普通单次委派保持关闭，只有确实使用根会话 Team mode 时才逐角色开启。在「设置 → 角色配置」的角色编辑器勾选「Team 兼容」，保存后对新会话生效；它不会打开根会话 Team mode，也不会安装 Team 包。
+
+开启后，角色 preset 的 `delegation` 组只保留直接子行 `@deepseek-ai/dsh-tool-subagent-control`，并强制 `interrupt:false`；`subagent`、`subagent_fork`、`workflow`、`interrupt_agent` 等派生工具不保留，`maxDepth:1` 不变。四个 `team_task_*` 是否出现由 Host 按根会话 Team mode 决定。非 Team 根会话不会因此出现 task 工具，却仍承担 control schema 成本。
+
+默认 preset 没有 control（例如 `minimal`）时，插件不会自动补行：只有这个角色注册失败，日志和 `/rolegroup doctor` 给出诊断，其它角色继续。关闭该角色的 Team 兼容，或改用 `delegation.config[]` 直接包含 control 的默认 preset。
+
+开启角色的子会话可以经消息继续协作，但 persona 的只读约束同样适用于消息。不能用消息要求其它会话绕过写入约束；写操作仍受目标会话自身权限与用户授权约束，会话 permission preset 才是硬边界。
+
+UNVERIFIED：完整根 Team mode 的任务与消息真机链路尚未验证。
+
 ## 5. 设置面板
 
 - **入口**：设置 → 角色配置。
@@ -203,6 +217,7 @@ dsh --profile web --dump-config | grep -A1 dsh-rolegroup   # 应出现 - id: dsh
 - **禁用态**：没有未保存修改时「保存」「放弃」禁用；改任意字段后启用。关闭面板用右上角 X。
 - **自定义角色**：可从列表或编辑器删除；内置角色没有删除入口。
 - **备用路由**：按配置顺序只读展示，空链有说明；它们表示保存的配置，不表示运行期实际采用了哪条。
+- **Team 兼容**：单角色编辑器有对应 checkbox。勾选后点「保存」会在该行写入 `teamCompatible:true`；取消勾选并保存会删除该键，缺省与 `false` 等价。切换 checkbox 本身只改草稿，保存后才对新会话生效。
 - **失败处理**：校验、写入或冲突失败时保留草稿，可修正后重试或显式放弃。
 
 <p align="center">
@@ -221,7 +236,9 @@ dsh --profile web --dump-config | grep -A1 dsh-rolegroup   # 应出现 - id: dsh
 | `/rolegroup init` | 打印当前生效绑定（JSONC，不写文件） |
 | `/rg <任务>` | 注入按角色委派指令（主会话） |
 
-> 新机器上第一次用，先跑 `/rolegroup doctor` 看哪些角色的主路由在本机不可用；想换绑就在面板里改。
+安装后先跑 `/rolegroup doctor`：主路由健康就直接用；显示「已用内置备用档」表示角色可用但已降级，可以按需决定是否去面板重绑；路由无效或角色被剪枝时，才去「设置 → 角色配置」修绑定。
+
+`/rolegroup init` 只导出当前生效绑定的 JSONC 快照，供留档或比对；不写文件，不安装或迁移配置，不启用 Team，也不是重绑步骤。
 
 示例：
 

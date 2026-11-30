@@ -28,6 +28,7 @@ function normalizeRow(row) {
   if (Array.isArray(row.fallbackModels)) {
     out.fallbackModels = [...row.fallbackModels]
   }
+  if (row.teamCompatible === true) out.teamCompatible = true
   return out
 }
 
@@ -356,6 +357,16 @@ export class RolegroupCardController {
   editRole(toolName, field, text) {
     if (!this.editable()) return
     if (field === 'toolName') return this.renameRole(toolName, text)
+    if (field === 'teamCompatible') {
+      if (typeof text !== 'boolean') return
+      const row = this.beginDraft().get(toolName)
+      if (row === undefined) return
+      if (text) row.teamCompatible = true
+      else delete row.teamCompatible
+      this.markEdited()
+      this.publish()
+      return
+    }
     if (!TEXT_FIELDS.includes(field)) return
     const row = this.beginDraft().get(toolName)
     if (row === undefined) return
@@ -621,6 +632,7 @@ export class RolegroupCardController {
         reasoningEffort: row.reasoningEffort ?? '',
         persona: row.persona ?? '',
         summary: row.summary ?? '',
+        teamCompatible: row.teamCompatible === true,
         // 备用链随行暴露（面板不编辑它，但保存必须原样带回，见 normalizeRow）
         ...(Array.isArray(row.fallbackModels)
           ? { fallbackModels: [...row.fallbackModels] }

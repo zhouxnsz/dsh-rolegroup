@@ -46,11 +46,11 @@ dsh-rolegroup takes the question "which model should this kind of work use?" out
 
 | | Input | It handles | Limit |
 |---|---|---|---|
-| Bare `subagent` | provider/model every time | nothing | you have to remember the model |
-| **Agent Teams** (official; 智能体团队) | task DAG / roster | who does what, dependencies, multi-round work | teammates inherit the root model; no per-member model binding |
+| Bare `subagent` | Inherits the parent route by default; provider/model optional | nothing | custom routes must be selected again for each call |
+| **Agent Teams** (official; 智能体团队) | task DAG / roster | who does what, dependencies, multi-round work | per-member provider/model requires Subagent model selection and session-allowed routes |
 | **dsh-rolegroup** | roles, defined once | which model this kind of work uses | one-off specialist delegation; no orchestration |
 
-They solve different problems. Agent Teams coordinates the work; rolegroup picks the model for a single delegation. The two can coexist in one deployment. A common pattern is to split expensive and cheap work: `reviewer` on a cheap model, `coder` on a strong one, with Agent Teams still doing the coordination.
+rolegroup packages a fixed route, persona/preset, fallback chain, and diagnostics under each role name, so later calls reuse them without another round of model selection. They solve different problems. Agent Teams coordinates the work; rolegroup picks the model for a single delegation. The two can coexist in one deployment. A common pattern is to split expensive and cheap work: `reviewer` on a cheap model, `coder` on a strong one, with Agent Teams still doing the coordination.
 
 <details>
 <summary><b>Scope: what we deliberately do not do</b></summary>
@@ -133,7 +133,7 @@ After changing code, restart and open a new session. For panel saves, see §5.
 
 With no override, the plugin registers these seven roles. The table shows the built-in initial values; the panel can override them.
 
-The table names models only: one model usually has several routes (subscription plan, pay-as-you-go, gateway), and the provider is up to your configuration. The built-in default points at the built-in table's providers (the author's subscriptions) — on your machine run `/rolegroup init` to generate routes that actually work, or edit them in the panel. Model ids and the effective routes are whatever `/rolegroup doctor` prints.
+The table names models only: one model usually has several routes (subscription plan, pay-as-you-go, gateway), and the provider is up to your configuration. The built-in default points at the built-in table's providers (the author's subscriptions); edit them in the panel for your machine. Model ids and the effective routes are whatever `/rolegroup doctor` prints.
 
 | Role | Built-in model | Responsibility |
 |---|---|---|
@@ -155,7 +155,7 @@ Roles do not inherit the parent session's conversation history or the bodies of 
 
 - A brief should state: background, goal, constraints, acceptance, known facts (`file:line`), claims to verify;
 - Factual conclusions need verifiable evidence: `file:line` for code, command and output for runtime results, region/coordinates for images, and original sources for external facts; quote verbatim, and unreproducible facts are marked UNVERIFIED;
-- Do not prescribe the expected verdict distribution ("should be all true / should find problems"). The 2026-11-16 comparison showed this wording makes `analyst` compress partially-true claims into `TRUE` and fabricate quotes; the neutral briefs quoted verbatim.
+- Do not prescribe the expected verdict distribution ("should be all true / should find problems"); ask for itemized judgements and evidence.
 - A subagent's conclusion is input, not a verdict. Spot-check quotes; do not adopt a confident report that cannot show evidence.
 
 Fallback chains apply only when a role configuration provides fallbackModels; an explicitly configured role without that field does not inherit the built-in chain. The degraded and model-unadvertised warnings can coexist, and preflight risk names the actual fallback route.
@@ -195,6 +195,20 @@ Built-in roles ship a chain that only targets the two DeepSeek providers dsh bun
 }
 ```
 
+The primary route and `fallbackModels` are resolved at startup or when a panel change triggers recomposition; selecting a fallback remounts the role tool and preset. Once a subtask has started, a 429, timeout, or interrupted stream does not automatically switch models and retry.
+
+### Team compatibility (per-role opt-in)
+
+`teamCompatible` is a per-role opt-in and is off by default; leave it off for ordinary one-off delegation and enable it per role only when you actually use root session Team mode. Select "Team compatibility" in the role editor under Settings → 角色配置 and save; the change applies to new sessions. It neither enables root session Team mode nor installs a Team package.
+
+When enabled, the role preset keeps only the direct `@deepseek-ai/dsh-tool-subagent-control` child of the `delegation` group and forces `interrupt:false`. Derived tools such as `subagent`, `subagent_fork`, `workflow`, and `interrupt_agent` are removed, while `maxDepth:1` stays unchanged. The Host decides whether the four `team_task_*` tools appear based on root session Team mode. A non-Team root session does not gain task tools but still pays the control schema cost.
+
+If the default preset has no control row (for example, `minimal`), the plugin does not add one: only that role fails registration, the log and `/rolegroup doctor` provide a diagnosis, and the other roles continue. Turn off Team compatibility for that role, or choose a default preset whose `delegation.config[]` directly contains control.
+
+An opted-in role's child session can continue through messages, but persona read-only constraints apply to messages too. A message must not ask another session to bypass write constraints; writes still require the target session's own permissions and user authorization. The session permission preset is the hard boundary.
+
+UNVERIFIED: the full root Team mode task and messaging flow has not been verified on a live installation.
+
 ## 5. Settings panel
 
 - **Entry**: Settings → 角色配置.
@@ -203,6 +217,7 @@ Built-in roles ship a chain that only targets the two DeepSeek providers dsh bun
 - **Disabled state**: Save and Discard are disabled while there are no unsaved changes; edit any field to enable them. Use the X in the top-right to close the panel.
 - **Custom roles**: removable from the list or the editor; built-in roles have no remove control.
 - **Fallback routes**: read-only in configured order, with an explicit empty-chain message; they show saved configuration, not the route actually used at runtime.
+- **Team compatibility**: the one-role editor has a checkbox. Checking it and saving writes `teamCompatible:true` on that row; unchecking it and saving removes the key, whose absence is equivalent to `false`. Toggling the checkbox only changes the draft until Save, and saved changes apply to new sessions.
 - **Failures**: validation, write, and conflict failures keep the draft so you can fix it and retry, or discard it explicitly.
 
 <p align="center">
@@ -221,7 +236,9 @@ Built-in roles ship a chain that only targets the two DeepSeek providers dsh bun
 | `/rolegroup init` | Print the current effective bindings as JSONC (nothing written) |
 | `/rg <task>` | Inject the delegate-by-role directive (main session) |
 
-> On a fresh machine, run `/rolegroup doctor` first to see which roles' primary routes are unavailable; change bindings in the panel.
+After installing, run `/rolegroup doctor` first. Healthy primary routes need no changes. A report that a built-in fallback is in use means the role works but is degraded; decide whether rebinding it in the panel is worthwhile. If a route is invalid or a role is pruned, open Settings → 角色配置 and fix the binding.
+
+`/rolegroup init` only exports a JSONC snapshot of the current effective bindings for archiving or comparison. It writes no file, installs or migrates no configuration, does not enable Team, and is not a rebinding step.
 
 Example:
 

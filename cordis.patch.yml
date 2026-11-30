@@ -1,12 +1,16 @@
 # dsh-rolegroup bundle patch: mount the rolegroup plugin into the host layer.
-# At load time it reads the role config (project `.dsh/rolegroup.jsonc` of the
-# launch cwd, else `$DSH_HOME/rolegroup.jsonc`, else built-in defaults) and
-# dynamically registers one `@deepseek-ai/dsh-tool-subagent` instance per role
-# (fixed provider/model + maxDepth:1; depth 0 would also block top-level
-# delegations). Requires dsh >= 0.2.1: since 0.2.1 a delegation tool rejects
-# `persona`, so each role also gets an auto-generated Agent Preset (a clone of
-# the deployment default preset with the persona replaced and the delegation
-# group removed), selected via `agentPreset`.
+# Role configuration has two layers: the built-in seven-role table and the
+# optional Settings → 角色配置 panel override. At load time the plugin merges
+# them and dynamically registers one `@deepseek-ai/dsh-tool-subagent` instance
+# per effective role (fixed provider/model + maxDepth:1; depth 0 would also
+# block top-level delegations). Requires dsh >= 0.2.1: since 0.2.1 a delegation
+# tool rejects `persona`, so each role also gets an auto-generated Agent Preset
+# (a clone of the deployment default preset with the persona replaced and
+# delegation handled by the per-role teamCompatible flag), selected via
+# `agentPreset`. An absent/false flag removes the whole delegation group; true
+# keeps only its direct @deepseek-ai/dsh-tool-subagent-control child, forces
+# interrupt:false, and drops the derived tools. If that base preset has no
+# control row, the opted-in role fails loudly; the plugin does not add one.
 #
 # Note: as of v0.5 no `toolFilter` is mounted — `readonly` was removed because a
 # tool-surface allow-list cannot express a permission boundary. Read-only is the

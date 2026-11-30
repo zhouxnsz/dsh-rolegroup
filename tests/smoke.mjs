@@ -163,6 +163,35 @@ ok('mergeRoles: 根/roles 类型错误', () => {
   assert.equal(mergeRoles({ roles: [] }).problems.length, 1)
 })
 
+ok('mergeRoles: teamCompatible 仅 true 透传，false/缺省与 0.14 同形，非法值只跳过本行（v0.15/T1）', () => {
+  const legacyInput = { roles: { coder: { model: 'legacy-model' } } }
+  const legacy = mergeRoles(legacyInput)
+  for (const value of [undefined, false]) {
+    const override = { model: 'legacy-model', ...(value === undefined ? {} : { teamCompatible: value }) }
+    assert.deepEqual(mergeRoles({ roles: { coder: override } }), legacy,
+      `teamCompatible=${String(value)} 不得改变 0.14 返回形状`)
+  }
+  const enabled = mergeRoles({ roles: { coder: { model: 'legacy-model', teamCompatible: true } } })
+  assert.deepEqual(enabled.problems, [])
+  const enabledCoder = enabled.roles.find((role) => role.toolName === 'coder')
+  assert.equal(enabledCoder.teamCompatible, true)
+  const { teamCompatible, ...withoutFlag } = enabledCoder
+  assert.equal(teamCompatible, true)
+  assert.deepEqual(withoutFlag, legacy.roles.find((role) => role.toolName === 'coder'))
+
+  for (const value of ['yes', 1, null]) {
+    const result = mergeRoles({ roles: {
+      coder: { teamCompatible: value },
+      custom_ok: { provider: 'p', model: 'm' },
+    } })
+    assert.equal(result.problems.length, 1, `${String(value)}：${JSON.stringify(result.problems)}`)
+    assert.ok(result.problems[0].includes('coder') && result.problems[0].includes('teamCompatible'), result.problems[0])
+    assert.equal(result.roles.some((role) => role.toolName === 'coder'), false, '非法值所属角色必须跳过')
+    assert.equal(result.roles.some((role) => role.toolName === 'custom_ok'), true, '其它角色必须存活')
+    assert.equal(result.roles.length, BUILTIN_COUNT, '6 个未覆盖内置角色 + 1 个合法自定义角色')
+  }
+})
+
 // --- v0.6 lib/presets.js：默认 preset 克隆 / persona 替换 / delegation 剔除（plans/v0.6 §13 T1）---
 // 背景：dsh 0.2.1 起 persona 只能由 Agent Preset 承载，而显式 preset 会**替换**父组合
 // （plans/v0.6 §1.2 P0），故角色 preset = 克隆 deployment 默认 preset 的完整 rows。
@@ -1932,6 +1961,60 @@ ok('settings-table: sameSection 顺序无关——乱序同表 true、改一个 
   assert.ok(!sameSection(section, undefined))
 })
 
+ok('settings-table: rolesToSection 只序列化显式 teamCompatible:true（v0.15/T1）', () => {
+  const legacy = { toolName: 'coder', provider: 'p', model: 'm' }
+  const missing = rolesToSection([legacy])
+  const disabled = rolesToSection([{ ...legacy, teamCompatible: false }])
+  const enabled = rolesToSection([{ ...legacy, teamCompatible: true }])
+  assert.deepEqual(disabled, missing)
+  assert.equal(Object.hasOwn(disabled.roles[0], 'teamCompatible'), false)
+  assert.deepEqual(enabled, { roles: [{ ...legacy, teamCompatible: true }] })
+})
+
+ok('settings-table: teamCompatible 原始值透传，null 到 mergeRoles 仍按角色报错（v0.15/T1）', () => {
+  for (const value of [true, false, null, 'yes', 1]) {
+    const projected = sectionToFileConfig({ roles: [{ toolName: 'coder', provider: 'p', model: 'm', teamCompatible: value }] })
+    assert.equal(Object.hasOwn(projected.roles.coder, 'teamCompatible'), true, `原始值 ${String(value)} 不得被白名单吞掉`)
+    assert.strictEqual(projected.roles.coder.teamCompatible, value)
+  }
+  const legacy = { toolName: 'coder', provider: 'p', model: 'm' }
+  const falseRoundTrip = rolesToSection(mergeRoles(sectionToFileConfig({ roles: [{ ...legacy, teamCompatible: false }] })).roles)
+  const missingRoundTrip = rolesToSection(mergeRoles(sectionToFileConfig({ roles: [legacy] })).roles)
+  assert.deepEqual(falseRoundTrip, missingRoundTrip)
+  assert.equal(Object.hasOwn(falseRoundTrip.roles.find((role) => role.toolName === 'coder'), 'teamCompatible'), false)
+
+  const trueRoundTrip = rolesToSection(mergeRoles(sectionToFileConfig({ roles: [{ ...legacy, teamCompatible: true }] })).roles)
+  assert.equal(trueRoundTrip.roles.find((role) => role.toolName === 'coder').teamCompatible, true)
+  const nullResult = mergeRoles(sectionToFileConfig({ roles: [{ ...legacy, teamCompatible: null }] }))
+  assert.equal(nullResult.problems.length, 1, JSON.stringify(nullResult.problems))
+  assert.ok(nullResult.problems[0].includes('coder') && nullResult.problems[0].includes('teamCompatible'), nullResult.problems[0])
+  assert.equal(nullResult.roles.some((role) => role.toolName === 'coder'), false)
+})
+
+ok('settings-table: sameSection 将 false 与缺省归一，但 false 与 true 必须不同（v0.15/T1）', () => {
+  const legacy = { toolName: 'coder', provider: 'p', model: 'm' }
+  const missing = { roles: [legacy] }
+  const disabled = { roles: [{ ...legacy, teamCompatible: false }] }
+  const enabled = { roles: [{ ...legacy, teamCompatible: true }] }
+  assert.equal(sameSection(disabled, missing), true)
+  assert.equal(sameSection(missing, disabled), true)
+  assert.equal(sameSection(disabled, enabled), false)
+  assert.equal(sameSection(missing, enabled), false)
+})
+
+ok('settings-table: validateSectionProblems 接受 boolean，逐类型拒绝非法 teamCompatible（v0.15/T1）', () => {
+  const legacy = { toolName: 'coder', provider: 'p', model: 'm' }
+  for (const value of [true, false, undefined]) {
+    const row = { ...legacy, ...(value === undefined ? {} : { teamCompatible: value }) }
+    assert.deepEqual(validateSectionProblems({ roles: [row] }), [])
+  }
+  for (const value of ['yes', 1, null, {}, []]) {
+    const problems = validateSectionProblems({ roles: [{ ...legacy, teamCompatible: value }] })
+    assert.equal(problems.length, 1, `${String(value)}：${JSON.stringify(problems)}`)
+    assert.ok(problems[0].includes('coder') && problems[0].includes('teamCompatible'), problems[0])
+  }
+})
+
 await okAsync('host 导出面：apply/name/inject/Config 四者齐备且取值正确（v0.4/AC-6，不依赖部署树）', async () => {
   // 这条**故意不依赖 schemastery**：无论部署树是否可达，插件模块都必须能 import 且导出面完整
   //（Config 可以是 undefined —— 那是设计内的降级，不是导出面缺失）。
@@ -2002,6 +2085,36 @@ await okAsync('config: Config 形状/字段口径/volatile 位置/接管判据�
   assert.deepEqual(rolesFromConfig({ roles: { get: () => [{ toolName: 'a' }] } }), [{ toolName: 'a' }], 'volatile 引用须经 .get() 解包')
 })
 
+await okAsync('config: teamCompatible 是无默认值 optional boolean；string/number 由 schema 拒绝，null 留给合并层（v0.15/T1）', async () => {
+  assert.equal(CONFIG_UNAVAILABLE_REASON, undefined)
+  assert.equal(ROLEGROUP_CONFIG_FIELDS.teamCompatible, 'boolean')
+  const json = Config.toJSON()
+  const deref = (node) => (typeof node === 'number' ? json.refs[String(node)] : node)
+  const root = deref(json.uid ?? json)
+  const rolesSchema = deref(root.dict.roles)
+  const inner = deref(rolesSchema.inner)
+  const teamSchema = deref(inner.dict.teamCompatible)
+  assert.equal(teamSchema.type, 'boolean')
+  assert.equal(Object.hasOwn(teamSchema.meta ?? {}, 'default'), false, '不得给 teamCompatible 配默认值')
+  assert.notEqual(teamSchema.meta?.required, true, 'teamCompatible 必须 optional')
+  assert.deepEqual(ROLEGROUP_CONFIG_TOP_FIELDS, ['enabled', 'roles'], '不得新增顶层开关')
+
+  const legacy = { toolName: 'custom_ok', provider: 'p', model: 'm' }
+  const parsedLegacyRows = Config({ roles: [legacy] }).roles.get()
+  assert.equal(Object.hasOwn(parsedLegacyRows[0], 'teamCompatible'), false, '旧行不得被 schema 自动补 false')
+  for (const value of [true, false]) {
+    const parsedRows = Config({ roles: [{ ...legacy, teamCompatible: value }] }).roles.get()
+    assert.strictEqual(parsedRows[0].teamCompatible, value)
+  }
+  for (const value of ['yes', 1]) {
+    assert.throws(() => Config({ roles: [{ ...legacy, teamCompatible: value }] }), /teamCompatible|boolean/,
+      `string/number 应在 apply 前由 schema 拒绝：${String(value)}`)
+  }
+  const parsedNullRows = Config({ roles: [{ ...legacy, teamCompatible: null }] }).roles.get()
+  assert.equal(Object.hasOwn(parsedNullRows[0], 'teamCompatible'), true)
+  assert.strictEqual(parsedNullRows[0].teamCompatible, null, '已实测的 null 穿透路径必须留给 mergeRoles 诊断')
+})
+
 // --- v0.4 settings 迁移 T3：compose 抽取 + 保存即重组装（plans/v0.4-settings-migration.md D5/T3）---
 // 约定：时间相关断言一律注入假时钟（makeFakeTimers，AC-26..28 先例）——apply 经
 // __setTestOverrides 同时喂给 prune 调度器与 volatile 防抖；
@@ -2025,7 +2138,23 @@ function fakeBaseRows() {
     { id: 'persona', name: '@deepseek-ai/dsh-persona', config: { prefix: '部署默认 persona' } },
     { id: 'agent-instructions', name: '@deepseek-ai/dsh-agent-instructions' },
     { id: 'tool-fs', name: '@deepseek-ai/dsh-tool-fs' },
-    { id: 'delegation', name: 'cordis:group', group: true, config: [{ id: 'tool-subagent', name: '@deepseek-ai/dsh-tool-subagent' }] },
+    {
+      id: 'delegation',
+      name: 'cordis:group',
+      group: true,
+      isolate: { workflowEngine: true },
+      config: [
+        { id: 'tool-subagent-control', name: '@deepseek-ai/dsh-tool-subagent-control', config: { interrupt: false } },
+        {
+          id: 'tool-subagent',
+          name: '@deepseek-ai/dsh-tool-subagent',
+          config: { provider: 'spawn', toolName: 'subagent', modelSelection: true, modelDiscovery: true },
+        },
+        { id: 'tool-subagent-fork', name: '@deepseek-ai/dsh-tool-subagent', config: { provider: 'fork', toolName: 'subagent_fork' } },
+        { id: 'workflow-ptc', name: '@deepseek-ai/dsh-workflow-ptc', config: { provider: 'spawn' } },
+        { id: 'tool-workflow', name: '@deepseek-ai/dsh-tool-workflow' },
+      ],
+    },
   ]
 }
 
@@ -2051,7 +2180,7 @@ function makeFakeAgentPresets({ brokenIds = new Set(), listGate, trace } = {}) {
       record('register', definition.id)
       if (definitions.has(definition.id)) throw new Error(`Duplicate agent preset: ${definition.id}`)
       definitions.set(definition.id, {
-        id: definition.id,
+        ...definition,
         ...(brokenIds.has(definition.id) ? { broken: '模拟的 preset 激活失败' } : {}),
       })
       return async () => { record('preset-dispose', definition.id); definitions.delete(definition.id) }
@@ -2094,6 +2223,7 @@ await okAsync('v0.6 假宿主自测：register 幂等/重复 id 抛/list 形状/
   const dispose = await fake.service.register({ id: 'rolegroup-good', plugins: [] })
   assert.equal(typeof dispose, 'function', 'register 必须返回 disposer')
   assert.equal(fake.definitions.has('rolegroup-good'), true, 'register 后定义必须在 roster 里')
+  assert.deepEqual(fake.definitions.get('rolegroup-good').plugins, [], 'fake registry 必须可读注册 definition.plugins')
   await assert.rejects(() => fake.service.register({ id: 'rolegroup-good', plugins: [] }), /Duplicate/)
   await fake.service.register({ id: 'rolegroup-bad', plugins: [] })
   const roster = await fake.service.list()
@@ -2248,6 +2378,166 @@ function assertRoleRemoved(state, toolName) {
   assert.equal(state.announced.has(toolName), false, `${toolName} 不得留在公告`)
   assert.deepEqual(state.undisposed(toolName), [], `${toolName} 分配过的 fiber 必须全部 dispose`)
 }
+
+await okAsync('v0.15/T2: minimal 缺 control 仅 opt-in 角色 failed，诊断可执行且其它角色存活', async () => {
+  const tmp = await mkdtemp(join(tmpdir(), 'dsh-rg-team-minimal-'))
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = tmp
+  __setTestOverrides({ debounceMs: 1, maxWaitMs: 5 })
+  try {
+    const presets = makeFakeAgentPresets()
+    const minimalRows = [
+      { id: 'persona', name: '@deepseek-ai/dsh-persona', config: { prefix: 'minimal' } },
+      { id: 'tool-fs', name: '@deepseek-ai/dsh-tool-fs' },
+    ]
+    const fake = makeComposeCtx({
+      agentPresets: presets.service,
+      loader: makeContractLoader({ baseRows: minimalRows }),
+    })
+    const entry = makeEntryConfig([
+      { toolName: 'coder', provider: 'kimi-coding', model: 'k3.1-pro', teamCompatible: true },
+    ], true)
+    await apply(fake.ctx, entry.config)
+    const report = await waitForReport(reportPathOf(tmp))
+    assert.deepEqual(report.failed, ['coder'], '只有显式 opt-in 且基底缺 control 的角色允许失败')
+    assert.equal(report.registered.length, BUILTIN_COUNT - 1)
+    assert.equal(report.registered.some((role) => role.toolName === 'coder'), false)
+    assert.equal(fake.calls.plugin.some((config) => config.toolName === 'coder'), false, '不得注册半成品 fiber')
+    assert.equal(presets.definitions.has('rolegroup-coder'), false, '不得留下半成品 preset')
+    assert.equal(presets.definitions.size, BUILTIN_COUNT - 1, '其它角色 preset 必须保留')
+    const announcement = fake.calls.announcements.at(-1) ?? ''
+    assert.equal(announcement.includes('`coder`'), false, '失败角色不得进入在册/Team-compatible 列表')
+    assert.equal(announcement.includes('Team-compatible'), false, '没有有效 opt-in 角色时不得追加 Team 段')
+    assert.ok(fake.logs.error.some((line) => line.includes('coder')
+      && line.includes('默认 preset 缺 control')
+      && line.includes('关闭 teamCompatible')
+      && line.includes('含 control')), `日志须给出修复路径：${JSON.stringify(fake.logs.error)}`)
+  } finally {
+    __setTestOverrides(undefined)
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
+  }
+})
+
+ok('presets: teamCompatible false/缺省逐字等于 0.14；true 仅保留直接子行 control（v0.15/T2）', () => {
+  const legacyRows = [
+    { id: 'persona', name: '@deepseek-ai/dsh-persona', config: { prefix: PRESET_ROLE.persona } },
+    { id: 'agent-instructions', name: '@deepseek-ai/dsh-agent-instructions' },
+    { id: 'tool-fs', name: '@deepseek-ai/dsh-tool-fs' },
+  ]
+  for (const value of [undefined, false]) {
+    const role = { ...PRESET_ROLE, ...(value === undefined ? {} : { teamCompatible: value }) }
+    assert.deepEqual(buildRolePresetRows(fakeBaseRows(), role), legacyRows,
+      `teamCompatible=${String(value)} 必须逐字走 0.14 分支`)
+  }
+
+  for (const originalInterrupt of [true, undefined]) {
+    const baseRows = fakeBaseRows()
+    const expr = new FakeJsExpr('process.platform === "win32"')
+    baseRows[2].disabled = expr
+    const delegation = baseRows.find((row) => row.id === DELEGATION_GROUP_ID)
+    const control = delegation.config.find((row) => row.name === '@deepseek-ai/dsh-tool-subagent-control')
+    control.id = 'control-with-custom-id'
+    control.disabled = false
+    control.config = {
+      ...(originalInterrupt === undefined ? {} : { interrupt: originalInterrupt }),
+      customOption: 'keep',
+      nested: { keep: true },
+    }
+    // id 伪装成 control、包名却是 spawn：实现若按 id 猜测就会保留错行。
+    delegation.config.find((row) => row.config?.toolName === 'subagent').id = 'tool-subagent-control'
+    const before = cloneEntryList(baseRows)
+    const rows = buildRolePresetRows(baseRows, { ...PRESET_ROLE, teamCompatible: true })
+    assert.deepEqual(rows.map((row) => row.id), ['persona', 'agent-instructions', 'tool-fs', 'delegation'])
+    assert.equal(rows[0].config.prefix, PRESET_ROLE.persona)
+    assert.equal(rows[2].disabled, expr, 'true 分支同样必须按引用保留 JsExpr')
+    assert.deepEqual(rows[3].isolate, { workflowEngine: true }, 'T0 修订结论：逐字保留 isolate.workflowEngine')
+    assert.equal(rows[3].config.length, 1, 'delegation 内必须恰一条 control')
+    assert.deepEqual(rows[3].config[0], {
+      id: 'control-with-custom-id',
+      name: '@deepseek-ai/dsh-tool-subagent-control',
+      disabled: false,
+      config: { interrupt: false, customOption: 'keep', nested: { keep: true } },
+    })
+    const serialized = JSON.stringify(rows)
+    for (const forbidden of ['tool-subagent-fork', 'workflow-ptc', 'tool-workflow', 'team_task_', 'subagent:identity']) {
+      assert.equal(serialized.includes(forbidden), false, `不得保留/新增 ${forbidden}`)
+    }
+    assert.equal(rows.some((row) => row.name === '@deepseek-ai/dsh-tool-subagent'
+      || row.name === '@deepseek-ai/dsh-workflow-ptc' || row.name === '@deepseek-ai/dsh-tool-workflow'), false)
+    assert.deepEqual(baseRows, before, '输入 baseRows 不得被修改')
+  }
+})
+
+ok('presets: teamCompatible 基底无 control 时抛 actionable 错误，不自动补行（v0.15/T2）', () => {
+  const minimal = [
+    { id: 'persona', name: PERSONA_PLUGIN, config: { prefix: 'minimal' } },
+    { id: 'tool-fs', name: '@deepseek-ai/dsh-tool-fs' },
+  ]
+  assert.throws(() => buildRolePresetRows(minimal, { ...PRESET_ROLE, teamCompatible: true }), (error) => {
+    assert.ok(error.message.includes('默认 preset 缺 control'), error.message)
+    assert.ok(error.message.includes('关闭 teamCompatible'), error.message)
+    assert.ok(error.message.includes('含 control'), error.message)
+    return true
+  })
+  assert.deepEqual(buildRolePresetRows(minimal, PRESET_ROLE), [
+    { id: 'persona', name: PERSONA_PLUGIN, config: { prefix: PRESET_ROLE.persona } },
+    { id: 'tool-fs', name: '@deepseek-ai/dsh-tool-fs' },
+  ], '同一 minimal 基底在缺省分支仍走 0.14，不受影响')
+})
+
+function legacyAnnouncementForTeamTest(roles) {
+  return [
+    `本机已安装 dsh-rolegroup 插件（角色化委派层）：${fallbackClaim}按任务性质选用——`,
+    ...roles.map((r) => `- \`${r.toolName}\`（${r.provider}/${r.model}）：${r.summary}`),
+    '使用约定：角色工具仅主会话可用，均为一次性委派（不可再嵌套委派）；委派会立即返回 subagent 名称，任务完成时你会收到完成通知（不要轮询等待）。',
+    '委派时 `description` 会作为子任务标题显示在页面上；请写成「任务摘要 · provider/model」，例如「登录校验实现 · kimi-coding/k3.1-pro」，方便一眼看出用了哪个模型。',
+    '把任务简报写完整：背景、目标、约束、验收、已知事实（文件:行号）、待核验命题；角色不继承父会话的对话历史或已加载的技能正文，项目指令与技能目录由角色 preset 按子会话 cwd 重新组合，简报仍须自包含；未分类的轻量任务用 `fallback`。',
+    `不要预设结论分布（不要写「应该全真/应该有问题」），引用逐字。${evidenceRule}`,
+    '子任务结论是输入，不是裁决：抽查引用。代码定位/事实取证用 scout；带验收标准的收口核对用 reviewer；设计判断用 analyst。',
+    '实现任务：代码/测试已有结构化计划或规格的用 coder（路径随简报给出）；未形成计划的可先派 planner。文档回填、报告、spec 维护也走 coder；纯文档任务以简报为规格，不要求独立计划文件，简报必须给目标文件、事实来源与风格要求，不得先改派 planner。',
+    '角色↔模型搭配由 dsh-rolegroup 配置管理，改配置无需改工作流。',
+  ].join('\n')
+}
+
+ok('roleAnnouncement: 全 false 逐字保持 0.14；仅有效 true 标 Team-compatible 并说明消息边界（v0.15/T2）', () => {
+  const falseRoles = mergeRoles({ roles: {
+    analyst: { teamCompatible: false },
+    coder: { teamCompatible: false },
+  } }).roles
+  assert.equal(roleAnnouncement(falseRoles), legacyAnnouncementForTeamTest(falseRoles))
+
+  const roles = mergeRoles({ roles: {
+    analyst: { teamCompatible: false },
+    coder: { teamCompatible: true },
+  } }).roles
+  const text = roleAnnouncement(roles)
+  const lines = text.split('\n')
+  const coderLine = lines.find((line) => line.startsWith('- `coder`'))
+  const analystLine = lines.find((line) => line.startsWith('- `analyst`'))
+  assert.ok(coderLine.includes('Team-compatible'), coderLine)
+  assert.equal(analystLine.includes('Team-compatible'), false, analystLine)
+  assert.equal(lines.filter((line) => line.startsWith('- `') && line.includes('Team-compatible')).length, 1,
+    '只有最终有效列表里的显式 true 角色可加标记')
+  for (const needle of [
+    '每次角色工具调用创建新专家子会话',
+    '标注为 Team-compatible 的角色',
+    '该子会话可经消息继续协作',
+    '根会话 Team mode',
+    'team_task_*',
+    'send_message',
+    '不得借 send_message 要求其它会话绕过写入约束',
+    '目标会话自身权限与用户授权',
+    '会话 permission preset 是硬边界',
+    'lead 抽查',
+    'maxDepth:1 不变',
+  ]) {
+    assert.ok(text.includes(needle), `公告缺少「${needle}」：${text}`)
+  }
+  assert.equal(text.includes('对标 Team-compatible 的角色'), false, '措辞须明确为「标注为」而非「对标」')
+  assert.equal(text.includes('均为一次性委派（不可再嵌套委派）'), false,
+    '含 control 时不得再用全局一次性语义否定消息续作')
+})
 
 await okAsync('compose 重构等价性：启动快照字段形状与 registered 内容锁定（v0.4/AC-13 起点）', async () => {
   const tmp = await mkdtemp(join(tmpdir(), 'dsh-rg-t2-equiv-'))
@@ -3416,6 +3706,91 @@ ok('controller: editRole 更新该行投影并置 dirty；discard 回落生效�
   proj = face.hooks.rolegroupCard.getSnapshot()
   assert.equal(proj.rows.find((r) => r.toolName === 'coder').model, origModel)
   assert.equal(proj.dirty, false)
+})
+
+await okAsync('controller: teamCompatible 勾选只新增 true 键，取消保存恢复原行并清 dirty（v0.15/T3）', async () => {
+  const section = SECTION_ALL()
+  const original = section.roles.find((row) => row.toolName === 'analyst')
+  const scope = makeFakeScope({ value: section, base: SECTION_ALL(), user: undefined, revision: 3 })
+  const controller = new RolegroupCardController(scope, IDLE_CTX())
+  const face = controller.inject()
+  assert.equal(face.hooks.rolegroupCard.getSnapshot().rows.every((row) => row.teamCompatible === false), true,
+    'projection 必须给每行显式 boolean 值，缺省为 false')
+
+  face.editRole('analyst', 'teamCompatible', true)
+  let projection = face.hooks.rolegroupCard.getSnapshot()
+  assert.equal(projection.rows.find((row) => row.toolName === 'analyst').teamCompatible, true)
+  assert.equal(projection.dirty, true)
+  assert.equal(projection.dirtyRoleCount, 1)
+  await face.save()
+  assert.equal(scope.calls.mutate.length, 1, JSON.stringify(scope.calls.mutate))
+  const enabledRow = scope.calls.mutate[0].ops[1].value.find((row) => row.toolName === 'analyst')
+  assert.deepEqual(enabledRow, { ...original, teamCompatible: true }, '勾选后只能新增 teamCompatible:true')
+  assert.equal(face.hooks.rolegroupCard.getSnapshot().dirty, false)
+
+  face.editRole('analyst', 'teamCompatible', false)
+  projection = face.hooks.rolegroupCard.getSnapshot()
+  assert.equal(projection.rows.find((row) => row.toolName === 'analyst').teamCompatible, false)
+  assert.equal(Object.hasOwn(controller.draftRows().find((row) => row.toolName === 'analyst'), 'teamCompatible'), false,
+    'false 必须从草稿删除键，而不是序列化 false')
+  assert.equal(projection.dirty, true)
+  await face.save()
+  assert.equal(scope.calls.mutate.length, 2)
+  const restoredRow = scope.calls.mutate[1].ops[1].value.find((row) => row.toolName === 'analyst')
+  assert.deepEqual(restoredRow, original, '取消并保存后必须回到原行')
+  assert.equal(Object.hasOwn(restoredRow, 'teamCompatible'), false)
+  assert.equal(face.hooks.rolegroupCard.getSnapshot().dirty, false)
+
+  face.editRole('analyst', 'teamCompatible', false)
+  assert.equal(face.hooks.rolegroupCard.getSnapshot().dirty, false, '缺省行再次 false 不得制造差异')
+  await face.save()
+  assert.equal(scope.calls.mutate.length, 2, 'clean 草稿不得再发 mutate')
+})
+
+ok('controller: teamCompatible 补全/新增/跨角色保留 true，不自动补 false，非 boolean 完整 no-op（v0.15/T3）', () => {
+  const value = { enabled: true, roles: [
+    { toolName: 'analyst', provider: 'p', model: 'm', teamCompatible: true },
+    { toolName: 'custom_true', provider: 'p', model: 'm', teamCompatible: true },
+    { toolName: 'custom_false', provider: 'p', model: 'm', teamCompatible: false },
+    { toolName: 'custom_plain', provider: 'p', model: 'm' },
+  ] }
+  const scope = makeFakeScope({ value, base: SECTION_ALL(), user: value })
+  const controller = new RolegroupCardController(scope, IDLE_CTX())
+  const face = controller.inject()
+  const effective = controller.effectiveRows()
+  assert.equal(effective.find((row) => row.toolName === 'analyst').teamCompatible, true)
+  assert.equal(effective.find((row) => row.toolName === 'custom_true').teamCompatible, true)
+  for (const row of effective.filter((row) => !['analyst', 'custom_true', 'custom_false'].includes(row.toolName))) {
+    assert.equal(Object.hasOwn(row, 'teamCompatible'), false, `${row.toolName} 不得被补 false`)
+  }
+  const projected = face.hooks.rolegroupCard.getSnapshot().rows
+  assert.equal(projected.every((row) => typeof row.teamCompatible === 'boolean'), true)
+  assert.equal(projected.find((row) => row.toolName === 'custom_false').teamCompatible, false)
+  assert.equal(projected.find((row) => row.toolName === 'custom_plain').teamCompatible, false)
+
+  face.selectRole('custom_true')
+  face.editRole('custom_true', 'summary', 'draft')
+  face.selectRole('analyst')
+  face.selectRole('custom_true')
+  assert.equal(face.hooks.rolegroupCard.getSnapshot().selectedRow.teamCompatible, true, '跨角色切换不得丢 true')
+  face.addRole()
+  const added = controller.draftRows().find((row) => row.toolName === 'role_1')
+  assert.equal(Object.hasOwn(added, 'teamCompatible'), false, 'addRole 不得携带 teamCompatible')
+  face.editRole('role_1', 'teamCompatible', true)
+  face.selectRole('analyst')
+  face.selectRole('role_1')
+  assert.equal(face.hooks.rolegroupCard.getSnapshot().selectedRow.teamCompatible, true)
+  assert.equal(scope.calls.mutate.length, 0, '所有草稿动作都不得直接 mutate')
+
+  const cleanScope = makeFakeScope({ value: SECTION_ALL(), base: SECTION_ALL(), user: undefined })
+  const clean = new RolegroupCardController(cleanScope, IDLE_CTX())
+  const cleanFace = clean.inject()
+  for (const invalid of ['true', 1, null, undefined, {}, []]) {
+    cleanFace.editRole('analyst', 'teamCompatible', invalid)
+    assert.equal(clean.drafts, undefined, `非 boolean ${String(invalid)} 不得开始草稿`)
+    assert.equal(cleanFace.hooks.rolegroupCard.getSnapshot().dirty, false)
+  }
+  assert.equal(cleanScope.calls.mutate.length, 0)
 })
 
 await okAsync('controller: save 恰好一次 mutate——ops=[set enabled, set roles 整表]、expectedRevision=起草时 revision（v0.4/AC-14）', async () => {
@@ -4688,7 +5063,7 @@ ok('docs: README 中英图片引用落到 assets/（防止搬图/改名后公开
   }
 })
 
-await okAsync('T4：中英 README 与最新变更块同步备用链、预警和证据要求', async () => {
+await okAsync('T4：README 锁 Team 默认关/非执行期备用链/init 导出器，CHANGELOG 分开定位 Unreleased 与 0.14', async () => {
   const root = fileURLToPath(new URL('..', import.meta.url))
   const zhReadme = readFileSync(join(root, 'README.md'), 'utf8')
   const enReadme = readFileSync(join(root, 'README.en.md'), 'utf8')
@@ -4699,17 +5074,48 @@ await okAsync('T4：中英 README 与最新变更块同步备用链、预警和�
   assert.match(enReadme, /degraded and model-unadvertised warnings can coexist, and preflight risk names the actual fallback route/)
   assert.match(zhReadme, /无法复现的按 UNVERIFIED 处理/)
   assert.match(enReadme, /unreproducible facts are marked UNVERIFIED/)
-  // 开发期最新块是 Unreleased，定版后是版本号；两种标题都必须锁住本变更的 Breaking 内容。
-  const unreleasedHeading = changelog.indexOf('## [Unreleased]')
-  const firstHeading = unreleasedHeading === -1 ? changelog.indexOf('## [') : unreleasedHeading
-  assert.notEqual(firstHeading, -1, 'CHANGELOG 必须至少有一个变更块')
-  const nextHeading = changelog.indexOf('\n## [', firstHeading + 4)
-  const currentChanges = changelog.slice(firstHeading, nextHeading === -1 ? changelog.length : nextHeading)
-  assert.ok(currentChanges.includes('### Breaking'), '最新变更块必须登记内置 scribe 合并的 Breaking 变更')
-  for (const needle of ['内置 `scribe` 并入 `coder`', '8 个降为 7 个', '旧 coder persona 不自动更新']) {
-    assert.ok(currentChanges.includes(needle), `CHANGELOG 最新变更块缺少「${needle}」`)
+
+  // 三句分别独立断言：删任意一句都必须让本条红；不能用一个宽泛 Team 段落检查代替。
+  for (const [file, md, sentence] of [
+    ['README.md', zhReadme, '`teamCompatible` 按角色 opt-in，默认关闭；普通单次委派保持关闭，只有确实使用根会话 Team mode 时才逐角色开启。'],
+    ['README.en.md', enReadme, '`teamCompatible` is a per-role opt-in and is off by default; leave it off for ordinary one-off delegation and enable it per role only when you actually use root session Team mode.'],
+    ['README.md', zhReadme, '子任务开始执行后，429、timeout、流中断都不会自动换模型重试。'],
+    ['README.en.md', enReadme, 'Once a subtask has started, a 429, timeout, or interrupted stream does not automatically switch models and retry.'],
+    ['README.md', zhReadme, '`/rolegroup init` 只导出当前生效绑定的 JSONC 快照，供留档或比对；不写文件，不安装或迁移配置，不启用 Team，也不是重绑步骤。'],
+    ['README.en.md', enReadme, '`/rolegroup init` only exports a JSONC snapshot of the current effective bindings for archiving or comparison. It writes no file, installs or migrates no configuration, does not enable Team, and is not a rebinding step.'],
+  ]) {
+    assert.ok(md.includes(sentence), `${file} 缺少必要句：${sentence}`)
   }
-  assert.ok(currentChanges.includes('Built-in `scribe` is merged into `coder`'), '最新变更块末尾必须附英文摘要')
+
+  const changelogBlock = (version) => {
+    const heading = `## [${version}]`
+    const start = changelog.indexOf(heading)
+    assert.notEqual(start, -1, `CHANGELOG 缺少 ${heading}`)
+    const next = changelog.indexOf('\n## [', start + heading.length)
+    return changelog.slice(start, next === -1 ? changelog.length : next)
+  }
+  // Unreleased 加入后，0.14 的历史 Breaking 仍须显式定位，不能误拿最新块充数。
+  const v014 = changelogBlock('0.14.0')
+  assert.ok(v014.includes('### Breaking'), '0.14.0 必须保留内置 scribe 合并的 Breaking 记录')
+  for (const needle of ['内置 `scribe` 并入 `coder`', '8 个降为 7 个', '旧 coder persona 不自动更新']) {
+    assert.ok(v014.includes(needle), `CHANGELOG 0.14.0 历史块缺少「${needle}」`)
+  }
+  assert.ok(v014.includes('Built-in `scribe` is merged into `coder`'), '0.14.0 历史块必须保留英文摘要')
+
+  const unreleased = changelogBlock('Unreleased')
+  for (const heading of ['### Added', '### Changed', '### Fixed']) {
+    assert.ok(unreleased.includes(heading), `Unreleased 缺少 ${heading}`)
+  }
+  for (const needle of [
+    '角色行新增可选 `teamCompatible`，默认关闭',
+    'interrupt:false',
+    'maxDepth:1',
+    '`null` 等可穿过 schema 的非法值',
+    '默认 preset 缺 control',
+    'Adds opt-in per-role Team compatibility',
+  ]) {
+    assert.ok(unreleased.includes(needle), `CHANGELOG Unreleased 缺少「${needle}」`)
+  }
 })
 
 await okAsync('公开面卫生：追踪文件不得来自过程档案目录、不得含个人绝对路径（公开面纪律）', async () => {
@@ -5175,6 +5581,46 @@ function makeRenderProjection() {
     rows, selectedToolName: 'analyst', selectedRow: rows[0],
   }
 }
+
+ok('v0.15/T3: 真实 bundle 渲染 teamCompatible checkbox，事件传 boolean 且中英文帮助完整', () => {
+  const projection = makeRenderProjection()
+  projection.selectedRow.teamCompatible = true
+  let rendered = renderRoleCard(projection)
+  let checkbox = rendered.nodes.find((node) => node.type === 'input' && node.props.id === 'dsh-rg-analyst-teamCompatible')
+  assert.ok(checkbox, '真实 lib/client.js 必须渲染单角色 teamCompatible checkbox')
+  assert.equal(checkbox.props.type, 'checkbox')
+  assert.equal(checkbox.props.checked, true)
+  assert.equal(checkbox.props.disabled, false)
+  const helpId = 'dsh-rg-analyst-teamCompatible-help'
+  assert.equal(checkbox.props['aria-describedby'], helpId)
+  const label = rendered.nodes.find((node) => node.type === 'label' && node.props.htmlFor === checkbox.props.id)
+  assert.ok(label, 'label/htmlFor 必须指向 checkbox')
+  assert.ok(collectRenderedText(label).includes(renderZh.fieldTeamCompatible))
+  assert.ok(rendered.nodes.some((node) => node.props.id === helpId
+    && collectRenderedText(node).includes(renderZh.teamCompatibleHelp)))
+  checkbox.props.onChange({ target: { checked: false, value: 'false' } })
+  assert.deepEqual(rendered.calls, [['editRole', 'analyst', 'teamCompatible', false]],
+    '必须传 event.target.checked 的 boolean，不得传字符串 value')
+
+  projection.selectedRow.teamCompatible = false
+  rendered = renderRoleCard(projection)
+  checkbox = rendered.nodes.find((node) => node.type === 'input' && node.props.id === 'dsh-rg-analyst-teamCompatible')
+  assert.equal(checkbox.props.checked, false)
+  checkbox.props.onChange({ target: { checked: true, value: 'on' } })
+  assert.deepEqual(rendered.calls.at(-1), ['editRole', 'analyst', 'teamCompatible', true])
+  projection.saving = true
+  rendered = renderRoleCard(projection)
+  checkbox = rendered.nodes.find((node) => node.type === 'input' && node.props.id === 'dsh-rg-analyst-teamCompatible')
+  assert.equal(checkbox.props.disabled, true, 'saving 时 checkbox 必须禁用')
+
+  for (const [lang, dict, needles] of [
+    ['zh', renderZh, ['默认关闭', '@deepseek-ai/dsh-tool-subagent-control', '根会话 Team mode', '非 Team', 'schema']],
+    ['en', renderEn, ['Off by default', '@deepseek-ai/dsh-tool-subagent-control', 'root session Team mode', 'non-Team', 'schema']],
+  ]) {
+    assert.ok(typeof dict.fieldTeamCompatible === 'string' && dict.fieldTeamCompatible.length > 0, `${lang} label 缺失`)
+    for (const needle of needles) assert.ok(dict.teamCompatibleHelp.includes(needle), `${lang} 帮助缺少「${needle}」：${dict.teamCompatibleHelp}`)
+  }
+})
 
 ok('role-settings-ui-0.13.0/T4-1: 真实产物渲染 7 行单列表与单角色表单，coder 点击只 select（AC-01/14）', () => {
   const { nodes, calls } = renderRoleCard(makeRenderProjection())

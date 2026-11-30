@@ -69,6 +69,7 @@ const CSS = '.dsh-rg-card{display:flex;flex-direction:column;height:100%;min-hei
   + '@supports (field-sizing: content){.dsh-rg-field textarea.dsh-rg-summaryInput{field-sizing:content;min-height:64px;max-height:220px}}'
   + '.dsh-rg-field textarea.dsh-rg-personaInput{min-height:150px}'
   + '.dsh-rg-field input[readonly]{opacity:.8;cursor:default}'
+  + '.dsh-rg-field input.dsh-rg-teamCheckbox{box-sizing:border-box;width:16px;max-width:16px;height:16px;margin:0;padding:0;justify-self:start;accent-color:var(--dsw-alias-brand-primary)}'
   + '.dsh-rg-field .dsh-rg-invalid{border-color:var(--dsw-alias-state-error-primary)}'
   + '.dsh-rg-help{margin:0;font-size:11px;line-height:1.5;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}'
   + '.dsh-rg-fieldError{margin:0;font-size:11px;line-height:1.5;color:var(--dsw-alias-state-error-primary);overflow-wrap:anywhere}'
@@ -206,6 +207,7 @@ export function RolegroupCard(props) {
     const prefix = `dsh-rg-${row.toolName}`
     const routeHelpId = `${prefix}-route-help`
     const toolNameHelpId = `${prefix}-toolName-help`
+    const teamCompatibleHelpId = `${prefix}-teamCompatible-help`
     const modelInfo = modelsOf(row.provider).find((model) => model.id === row.model)
     const efforts = Array.isArray(modelInfo?.reasoning?.efforts) ? modelInfo.reasoning.efforts : []
     const defaultEffort = modelInfo?.reasoning?.defaultEffort
@@ -347,6 +349,19 @@ export function RolegroupCard(props) {
             </div>
           </div>
           <p className="dsh-rg-help" id={routeHelpId}>{t(catalogReady ? 'catalogReadyRoute' : 'catalogTextRoute')}</p>
+          <div className="dsh-rg-field">
+            <label htmlFor={`${prefix}-teamCompatible`}>{t('fieldTeamCompatible')}</label>
+            <input
+              id={`${prefix}-teamCompatible`}
+              className="dsh-rg-teamCheckbox"
+              type="checkbox"
+              checked={row.teamCompatible === true}
+              disabled={disabled}
+              aria-describedby={teamCompatibleHelpId}
+              onChange={(event) => props.editRole(row.toolName, 'teamCompatible', event.target.checked)}
+            />
+            <span className="dsh-rg-help" id={teamCompatibleHelpId}>{t('teamCompatibleHelp')}</span>
+          </div>
         </section>
 
         <section className="dsh-rg-formSection dsh-rg-fallbackSection">
