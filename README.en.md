@@ -238,7 +238,7 @@ UNVERIFIED: the full root Team mode task and messaging flow has not been verifie
 
 After installing, run `/rolegroup doctor` first. Healthy primary routes need no changes. A report that a built-in fallback is in use means the role works but is degraded; decide whether rebinding it in the panel is worthwhile. If a route is invalid or a role is pruned, open Settings → 角色配置 and fix the binding.
 
-`/rolegroup init` only exports a JSONC snapshot of the current effective bindings for archiving or comparison. It writes no file, installs or migrates no configuration, does not enable Team, and is not a rebinding step.
+`/rolegroup init` only exports a JSONC snapshot of the current effective bindings for archiving or comparison. It writes no file, installs or migrates no configuration, does not enable Team, and is not a rebinding step. Entries with explicit `teamCompatible:true` include that key in the snapshot; missing or `false` values omit it.
 
 Example:
 

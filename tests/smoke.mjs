@@ -931,6 +931,25 @@ ok('init: 导出当前生效绑定为 JSONC 文本（不再落盘/不再作为�
   assert.equal(typeof renderBindingsExport, 'function')
 })
 
+ok('init: 显式 teamCompatible:true 随快照导出，false/缺省保持旧形且中英说明同步（reviewer 收口）', () => {
+  const text = renderBindingsExport({ roles: [
+    { toolName: 'coder', provider: 'p1', model: 'm1', teamCompatible: true },
+    { toolName: 'analyst', provider: 'p2', model: 'm2', teamCompatible: false },
+    { toolName: 'scout', provider: 'p3', model: 'm3' },
+  ] })
+  const stripped = text.split('\n').filter((line) => !line.trim().startsWith('//')).join('\n')
+  const parsed = JSON.parse(stripped)
+  assert.deepEqual(parsed.roles.coder, { provider: 'p1', model: 'm1', teamCompatible: true })
+  assert.deepEqual(parsed.roles.analyst, { provider: 'p2', model: 'm2' })
+  assert.deepEqual(parsed.roles.scout, { provider: 'p3', model: 'm3' })
+
+  const root = fileURLToPath(new URL('..', import.meta.url))
+  const zh = readFileSync(join(root, 'README.md'), 'utf8')
+  const en = readFileSync(join(root, 'README.en.md'), 'utf8')
+  assert.ok(zh.includes('显式 `teamCompatible:true` 会随快照导出'), '中文 init 句须说明 true 随快照导出')
+  assert.ok(en.includes('explicit `teamCompatible:true` include that key in the snapshot'), '英文 init 句须说明 true 随快照导出')
+})
+
 await okAsync('command: /rolegroup init 只导出绑定文本、不写任何文件（v0.11/AC-2）', async () => {
   const tmp = await mkdtemp(join(tmpdir(), 'dsh-rg-init-'))
   const prevHome = process.env.DSH_HOME
@@ -2000,6 +2019,11 @@ ok('settings-table: sameSection 将 false 与缺省归一，但 false 与 true �
   assert.equal(sameSection(missing, disabled), true)
   assert.equal(sameSection(disabled, enabled), false)
   assert.equal(sameSection(missing, enabled), false)
+  const invalid = { roles: [{ ...legacy, teamCompatible: null }] }
+  assert.equal(sameSection(enabled, invalid), false, 'true → null 必须触发重组装，不得被 sameSection 短路')
+  assert.equal(sameSection(invalid, enabled), false, 'null → true 必须触发重组装，不得被 sameSection 短路')
+  assert.equal(sameSection(missing, invalid), false, '非法 null 不得与缺省同值而跳过 mergeRoles 诊断')
+  assert.equal(sameSection(invalid, missing), false)
 })
 
 ok('settings-table: validateSectionProblems 接受 boolean，逐类型拒绝非法 teamCompatible（v0.15/T1）', () => {
@@ -2379,6 +2403,48 @@ function assertRoleRemoved(state, toolName) {
   assert.deepEqual(state.undisposed(toolName), [], `${toolName} 分配过的 fiber 必须全部 dispose`)
 }
 
+await okAsync('v0.15/reviewer: standard fake host 正路径分别保留 true control 与 false 旧形状', async () => {
+  const tmp = await mkdtemp(join(tmpdir(), 'dsh-rg-team-standard-'))
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = tmp
+  __setTestOverrides({ debounceMs: 1, maxWaitMs: 5 })
+  try {
+    const presets = makeFakeAgentPresets()
+    const fake = makeComposeCtx({ agentPresets: presets.service, loader: makeContractLoader() })
+    const entry = makeEntryConfig([
+      { toolName: 'coder', provider: 'kimi-coding', model: 'k3.1-pro', teamCompatible: true },
+      { toolName: 'analyst', provider: 'qwen-token-plan-cn', model: 'qwen4-max', teamCompatible: false },
+    ], true)
+    await apply(fake.ctx, entry.config)
+    const report = await waitForReport(reportPathOf(tmp))
+    assert.deepEqual(report.failed, [])
+    assert.ok(report.registered.some((role) => role.toolName === 'coder'))
+    assert.ok(report.registered.some((role) => role.toolName === 'analyst'))
+
+    const coderPlugins = presets.definitions.get('rolegroup-coder')?.plugins
+    assert.ok(Array.isArray(coderPlugins), 'fake registry 必须能读取 coder definition.plugins')
+    const delegation = coderPlugins.find((row) => row.id === DELEGATION_GROUP_ID)
+    assert.ok(delegation, 'true 角色经 apply 注册后必须保留 delegation')
+    assert.deepEqual(delegation.isolate, { workflowEngine: true })
+    assert.equal(delegation.config.length, 1, 'true 角色的 delegation 必须恰一条 control')
+    assert.equal(delegation.config[0].name, '@deepseek-ai/dsh-tool-subagent-control')
+    assert.equal(delegation.config[0].config.interrupt, false)
+
+    const analystPlugins = presets.definitions.get('rolegroup-analyst')?.plugins
+    assert.ok(Array.isArray(analystPlugins), 'fake registry 必须能读取 analyst definition.plugins')
+    assert.equal(analystPlugins.some((row) => row.id === DELEGATION_GROUP_ID), false,
+      'false 角色经 apply 注册后仍须走 0.14 整组删除分支')
+    assert.ok(fake.logs.info.some((line) => line.includes('角色 preset 基底 = standard')
+      && line.includes('按 teamCompatible 处理 delegation')), JSON.stringify(fake.logs.info))
+    assert.equal(fake.logs.info.some((line) => line.includes('剔除 delegation')), false,
+      '基底日志不得把 true/false 一概描述为剔除 delegation')
+  } finally {
+    __setTestOverrides(undefined)
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
+  }
+})
+
 await okAsync('v0.15/T2: minimal 缺 control 仅 opt-in 角色 failed，诊断可执行且其它角色存活', async () => {
   const tmp = await mkdtemp(join(tmpdir(), 'dsh-rg-team-minimal-'))
   const prevHome = process.env.DSH_HOME
@@ -2520,7 +2586,7 @@ ok('roleAnnouncement: 全 false 逐字保持 0.14；仅有效 true 标 Team-comp
   assert.equal(lines.filter((line) => line.startsWith('- `') && line.includes('Team-compatible')).length, 1,
     '只有最终有效列表里的显式 true 角色可加标记')
   for (const needle of [
-    '每次角色工具调用创建新专家子会话',
+    '每次角色工具调用创建新专家子会话（不可再派生子会话）',
     '标注为 Team-compatible 的角色',
     '该子会话可经消息继续协作',
     '根会话 Team mode',
@@ -2534,6 +2600,11 @@ ok('roleAnnouncement: 全 false 逐字保持 0.14；仅有效 true 标 Team-comp
   ]) {
     assert.ok(text.includes(needle), `公告缺少「${needle}」：${text}`)
   }
+  const depthLine = lines.find((line) => line.startsWith('再委派边界不变：'))
+  assert.ok(depthLine?.includes('不可再嵌套委派') && depthLine.includes('maxDepth:1 不变'),
+    `不可再嵌套边界必须留在专门段：${text}`)
+  assert.equal(text.includes('每次角色工具调用创建新专家子会话（不可再嵌套委派）'), false,
+    'usage 必须使用「不可再派生子会话」，不得保留旧括号')
   assert.equal(text.includes('对标 Team-compatible 的角色'), false, '措辞须明确为「标注为」而非「对标」')
   assert.equal(text.includes('均为一次性委派（不可再嵌套委派）'), false,
     '含 control 时不得再用全局一次性语义否定消息续作')
