@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/dsh-rolegroup"><img src="https://img.shields.io/badge/version-0.14.0-4D6BFE" alt="version 0.14.0"></a>
+  <a href="https://www.npmjs.com/package/dsh-rolegroup"><img src="https://img.shields.io/badge/version-0.15.0-4D6BFE" alt="version 0.15.0"></a>
   <a href="https://www.npmjs.com/package/dsh-rolegroup"><img src="https://img.shields.io/npm/dm/dsh-rolegroup?label=downloads" alt="npm downloads"></a>
   <a href="LICENSE"><img src="https://img.shields.io/npm/l/dsh-rolegroup" alt="MIT"></a>
   <img src="https://img.shields.io/badge/dsh-%E2%89%A50.2.1--rc.1-4D6BFE" alt="dsh >= 0.2.1-rc.1">
@@ -20,7 +20,7 @@
 
 > A community-maintained DeepSeek Harness (dsh) plugin, not an official DeepSeek product.
 >
-> This README describes **0.14.0**. Requires dsh **≥ 0.2.1-rc.1** (verified on 0.2.2-rc.5). The settings-page nav icon only shows on dsh ≥ 0.2.2-rc.5; everything else works on older releases.
+> This README describes **0.15.0**. Requires dsh **≥ 0.2.1-rc.1** (verified on 0.2.2-rc.5). The settings-page nav icon only shows on dsh ≥ 0.2.2-rc.5; everything else works on older releases.
 
 ## Contents
 
@@ -42,15 +42,15 @@ dsh-rolegroup takes the question "which model should this kind of work use?" out
 - **Bind once, reuse everywhere**: a role carries its primary route, reasoning effort, fallback chain, and persona; changing the model is a configuration change, not a call-site change.
 - **Two configuration layers**: the built-in table (factory defaults) and optional panel overrides; a panel save applies to new sessions, not in-flight work.
 - **Fallbacks and diagnostics**: built-in roles carry DeepSeek fallback chains; `/rolegroup doctor` lists each effective route, availability, and repair hints.
-- **Delegation only, no orchestration**: one-off specialist delegation; DAGs, multi-round collaboration, and state stay with Agent Teams or other plugins.
+- **Delegation only, no orchestration**: role delegation does not orchestrate work; DAGs, multi-round collaboration, and state stay with Agent Teams or other plugins.
 
 | | Input | It handles | Limit |
 |---|---|---|---|
 | Bare `subagent` | Inherits the parent route by default; provider/model optional | nothing | custom routes must be selected again for each call |
 | **Agent Teams** (official; 智能体团队) | task DAG / roster | who does what, dependencies, multi-round work | per-member provider/model requires Subagent model selection and session-allowed routes |
-| **dsh-rolegroup** | roles, defined once | which model this kind of work uses | one-off specialist delegation; no orchestration |
+| **dsh-rolegroup** | roles, defined once | which model this kind of work uses | role delegation; no orchestration |
 
-rolegroup packages a fixed route, persona/preset, fallback chain, and diagnostics under each role name, so later calls reuse them without another round of model selection. They solve different problems. Agent Teams coordinates the work; rolegroup picks the model for a single delegation. The two can coexist in one deployment. A common pattern is to split expensive and cheap work: `reviewer` on a cheap model, `coder` on a strong one, with Agent Teams still doing the coordination.
+The two can coexist in one deployment. A common split is `reviewer` on a cheap model and `coder` on a strong one, with Agent Teams doing the orchestration.
 
 <details>
 <summary><b>Scope: what we deliberately do not do</b></summary>
@@ -77,11 +77,8 @@ dsh plugin --profile web add dsh-rolegroup
 
 You can also open the Plugins page, click "Add plugin", choose "Install a third-party plugin", enter `dsh-rolegroup`, and click "Install". Restart `dsh web` after installing.
 
-If a third-party market rewrite drops the plugin, add it again. You can also search for `dsh-rolegroup` in the Plugin Market and install it — same flow underneath.
-
-### From source
-
-For development or local changes:
+<details>
+<summary>Install from source (for development or local changes)</summary>
 
 ```sh
 git clone https://github.com/zhouxnsz/dsh-rolegroup.git
@@ -91,21 +88,7 @@ npm run link:deps
 dsh plugin --profile web add "link:$PWD"
 ```
 
-`--omit=peer` installs the esbuild devDependency without pulling the peer `@deepseek-ai/schemastery` in as a real copy; `link:deps` then symlinks the deployment's schemastery into this repo, which the Settings panel needs for source installs. The reverse order breaks: a plain `npm install` puts a real copy there first, and `link:deps` **does not overwrite** an existing real directory. If you already have one, delete `node_modules/@deepseek-ai/schemastery` and rerun `link:deps`.
-
-<details>
-<summary>Alternative install: mount on the home layer (only to survive profile rewrites)</summary>
-
-```sh
-ln -sfn "$PWD" ~/.dsh/profiles/web/node_modules/dsh-rolegroup
-cat >> ~/.dsh/cordis.patch.yml <<'YAML'
-- insert:
-    - id: dsh-rolegroup
-      name: 'dsh-rolegroup'
-YAML
-```
-
-The home layer survives profile rewrites, but it does not show up under "Installed" and has no toggle. Pick one; do not use both.
+Run `npm install --omit=peer` for esbuild first, then `npm run link:deps` to symlink the deployment's schemastery; keep that order. See [CONTRIBUTING.md](CONTRIBUTING.md) for dependency details and troubleshooting.
 
 </details>
 
@@ -158,19 +141,18 @@ Roles do not inherit the parent session's conversation history or the bodies of 
 - Do not prescribe the expected verdict distribution ("should be all true / should find problems"); ask for itemized judgements and evidence.
 - A subagent's conclusion is input, not a verdict. Spot-check quotes; do not adopt a confident report that cannot show evidence.
 
-Fallback chains apply only when a role configuration provides fallbackModels; an explicitly configured role without that field does not inherit the built-in chain. The degraded and model-unadvertised warnings can coexist, and preflight risk names the actual fallback route.
-
-Use `scout` for code location and fact-finding, `reviewer` for acceptance-criteria closing review, and `analyst` for design judgement. For code and tests, use `coder` when a structured plan or spec already exists (with its path supplied in the brief); if no implementation plan has been formed, you may delegate to `planner` first.
-
 Documentation backfill, reports, and spec maintenance also go to `coder`; a documentation-only brief is the spec, no separate plan file is required, and the brief must name target files, factual sources, and style requirements. Do not route documentation-only work through `planner` first. It must not change code; mixed work stays within the files allowed by the plan or brief.
 
-#### Working with specification-driven workflows
+<details>
+<summary><b>Working with specification-driven workflows</b></summary>
 
 These are usage conventions, not a built-in OpenSpec integration.
 
 - For OpenSpec, the main session should pass `coder` the `changeRoot` returned by `status`, plus the `contextFiles`, required context, and each task's `sourcePath` / `line` returned by `instructions apply`, rather than only the change name;
 - When several `coder` agents run in parallel, only the main session checks off items in task status files; each `coder` changes code and tests only. With one `coder` working serially, it can check items off as directed by the apply skill;
 - `openspec validate <change> --strict` checks structure. It does not replace verify or prove that specs were left unchanged; inspect `git diff` for spec changes.
+
+</details>
 
 ## 4. Configuration
 
@@ -179,9 +161,9 @@ Two layers: the built-in table (factory defaults) and panel overrides (optional)
 | Layer | What it is | When to use it |
 |---|---|---|
 | Built-in table | The seven factory bindings | Works with no configuration |
-| Panel override | The table saved under Settings → 角色配置 | Change provider/model/persona |
+| Panel override | The table saved under Settings → Role Routing | Change provider/model/persona |
 
-With no overrides, or after "Restore official defaults" writes `enabled=true` + `roles=[]`, the current built-in table contains seven roles. A previously saved full table is not rewritten automatically: its `scribe` row remains a custom role with its route, persona, summary, and fallback chain intact; an old coder persona is not updated automatically.
+With no overrides, or after "Restore official defaults" writes `enabled=true` + `roles=[]`, the current built-in table contains seven roles. Previously saved full tables are not migrated automatically.
 
 ### Fallback chains
 
@@ -195,36 +177,34 @@ Built-in roles ship a chain that only targets the two DeepSeek providers dsh bun
 }
 ```
 
+Fallback chains apply only when a role configuration provides fallbackModels; an explicitly configured role without that field does not inherit the built-in chain. The degraded and model-unadvertised warnings can coexist, and preflight risk names the actual fallback route.
+
 The primary route and `fallbackModels` are resolved at startup or when a panel change triggers recomposition; selecting a fallback remounts the role tool and preset. Once a subtask has started, a 429, timeout, or interrupted stream does not automatically switch models and retry.
 
 ### Team compatibility (per-role opt-in)
 
-`teamCompatible` is a per-role opt-in and is off by default; leave it off for ordinary one-off delegation and enable it per role only when you actually use root session Team mode. Select "Team compatibility" in the role editor under Settings → 角色配置 and save; the change applies to new sessions. It neither enables root session Team mode nor installs a Team package.
+`teamCompatible` is off by default; leave it off for ordinary delegation. Enable "Team compatibility" per role under Settings → Role Routing only when that role needs Team messages or shared tasks. Saving applies to new sessions and does not turn on Team mode for the root session.
 
-When enabled, the role preset keeps only the direct `@deepseek-ai/dsh-tool-subagent-control` child of the `delegation` group and forces `interrupt:false`. Derived tools such as `subagent`, `subagent_fork`, `workflow`, and `interrupt_agent` are removed, while `maxDepth:1` stays unchanged. The Host decides whether the four `team_task_*` tools appear based on root session Team mode. A non-Team root session does not gain task tools but still pays the control schema cost.
+Shared-task tools (`team_task_*`) appear only in root session Team mode. An opted-in role's child session can continue through messages, but roles still cannot spawn child sessions. Messages do not bypass write constraints; the session permission preset remains the hard boundary for writes.
 
-If the default preset has no control row (for example, `minimal`), the plugin does not add one: only that role fails registration, the log and `/rolegroup doctor` provide a diagnosis, and the other roles continue. Turn off Team compatibility for that role, or choose a default preset whose `delegation.config[]` directly contains control.
-
-An opted-in role's child session can continue through messages, but persona read-only constraints apply to messages too. A message must not ask another session to bypass write constraints; writes still require the target session's own permissions and user authorization. The session permission preset is the hard boundary.
-
-UNVERIFIED: the full root Team mode task and messaging flow has not been verified on a live installation.
+The default Agent preset must include control; in the tested environment, `standard` works and `minimal` lacks control. If control is missing, only that role fails registration. The log states the reason, `/rolegroup doctor` reports the failure, and the other roles continue.
 
 ## 5. Settings panel
 
-- **Entry**: Settings → 角色配置.
-- **Layout**: role list on the left, one-role editor on the right; one role at a time.
-- **Drafts**: switching roles keeps every draft; only Save writes the table, and saved routes apply to new sessions.
+- **Entry**: Settings → Role Routing.
+- **Layout**: role list plus one-role editor; one role at a time.
+- **Drafts**: switching roles keeps every draft; only Save writes the table, and saved changes apply to new sessions.
 - **Disabled state**: Save and Discard are disabled while there are no unsaved changes; edit any field to enable them. Use the X in the top-right to close the panel.
 - **Custom roles**: removable from the list or the editor; built-in roles have no remove control.
 - **Fallback routes**: read-only in configured order, with an explicit empty-chain message; they show saved configuration, not the route actually used at runtime.
-- **Team compatibility**: the one-role editor has a checkbox. Checking it and saving writes `teamCompatible:true` on that row; unchecking it and saving removes the key, whose absence is equivalent to `false`. Toggling the checkbox only changes the draft until Save, and saved changes apply to new sessions.
+- **Team compatibility**: opt in per role; see [§4](#4-configuration) for when to enable it and the limits.
 - **Failures**: validation, write, and conflict failures keep the draft so you can fix it and retry, or discard it explicitly.
 
 <p align="center">
-  <img src="assets/screenshots/rolegroup-settings-panel.png" alt="Settings → 角色配置: role list on the left, one-role editor on the right, persistent save bar at the bottom" width="820">
+  <img src="assets/screenshots/rolegroup-settings-panel.png" alt="Settings → Role Routing: role list, one-role editor, persistent save bar at the bottom" width="820">
 </p>
 
-<sub><i>Settings → 角色配置: one role at a time; switching keeps every draft, and the save bar stays visible.</i></sub>
+<sub><i>Settings → Role Routing: one role at a time; switching keeps every draft, and the save bar stays visible.</i></sub>
 
 ## 6. Diagnostics
 
@@ -236,9 +216,9 @@ UNVERIFIED: the full root Team mode task and messaging flow has not been verifie
 | `/rolegroup init` | Print the current effective bindings as JSONC (nothing written) |
 | `/rg <task>` | Inject the delegate-by-role directive (main session) |
 
-After installing, run `/rolegroup doctor` first. Healthy primary routes need no changes. A report that a built-in fallback is in use means the role works but is degraded; decide whether rebinding it in the panel is worthwhile. If a route is invalid or a role is pruned, open Settings → 角色配置 and fix the binding.
+After installing, run `/rolegroup doctor` first. Healthy primary routes need no changes. A report that a built-in fallback is in use means the role works but is degraded; decide whether rebinding it in the panel is worthwhile. If a route is invalid or a role is pruned, open Settings → Role Routing and fix the binding.
 
-`/rolegroup init` only exports a JSONC snapshot of the current effective bindings for archiving or comparison. It writes no file, installs or migrates no configuration, does not enable Team, and is not a rebinding step. Entries with explicit `teamCompatible:true` include that key in the snapshot; missing or `false` values omit it.
+`/rolegroup init` prints a JSONC snapshot of the current effective bindings for archiving or comparison; it writes no file. Explicit `teamCompatible:true` is exported; missing or `false` values omit the key.
 
 Example:
 
@@ -268,7 +248,7 @@ npm test                 # offline smoke suite (plain Node); pretest runs link:d
 npm run build:client     # after editing src/client/** or lib/roles.js
 ```
 
-For the install order and why, see §2 "From source". Without `npm install`, `npm test` fails with `ERR_MODULE_NOT_FOUND: esbuild`. Without `link:deps`, dsh prints `无法使用部署树的 @deepseek-ai/schemastery …` at startup and the plugin runs host-only: role tools still work, but the Settings section is missing. `pretest` runs `link:deps` automatically, but it likewise does not overwrite an existing real copy.
+For the install order and why, see §2. Without `npm install`, `npm test` fails with `ERR_MODULE_NOT_FOUND: esbuild`. Without `link:deps`, dsh prints `无法使用部署树的 @deepseek-ai/schemastery …` at startup and the plugin runs host-only: role tools still work, but the Settings section is missing. `pretest` runs `link:deps` automatically, but it likewise does not overwrite an existing real copy.
 
 Layout:
 

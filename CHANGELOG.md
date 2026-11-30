@@ -3,28 +3,29 @@
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 版本纪律见 `AGENTS.md`「提交与发布」。
 
-> **历史注记**：`0.7.0` 发布前，npm 上的上一版本是 `0.6.1`；这期间开发中用过 0.6.2 / 0.6.3 / 0.8.0 等
-> 内部里程碑号但都没发布，所以 `0.7.0` 是**自 `0.6.1` 以来的累积变更**（按 semver 只升一个 minor，不跳号）。
-> 当前 npm 上的 latest 见 registry（2026-11-30 查 `dist-tags.latest` = `0.13.0`）。
-
----
-
-## [Unreleased]
+## [0.15.0] — 2026-12-01
 
 ### Added
 
-- 角色行新增可选 `teamCompatible`，默认关闭；设置面板可按角色勾选。开启后角色 preset 只保留 delegation 直接子行的 control 并强制 `interrupt:false`，派生委派工具不保留，`maxDepth:1` 不变；公告只对成功注册的 opt-in 角色标记 Team-compatible。
-- 配置、合并、section 与客户端草稿支持该字段 round-trip；`false` 与缺省同形，只序列化显式 `true`。
+- 新增按角色开启的 `teamCompatible`，默认关闭；设置面板可按角色勾选，保存后对新会话生效。需要 Team 消息或共享任务的角色可开启，角色仍不能再派生子会话。
+- `/rolegroup init` 的 JSONC 快照导出显式 `teamCompatible:true`；缺省或 `false` 省略该键。
 
 ### Changed
 
-- 根 Team mode 决定是否提供 `team_task_*`；非 Team 会话仍承担 control schema 成本。README 中英补充逐角色开启条件、control 缺失处理与消息权限边界，并保留 Team modelSelection、启动/重组装备用链、doctor 三态和 `init` 仅导出器的说明。
+- 开启 Team 兼容的角色使用 control-only 委派配置；`team_task_*` 是否出现由 Host 按根会话 Team mode 决定，插件不会自动开启根会话 Team mode。
 
 ### Fixed
 
-- `null` 等可穿过 schema 的非法值不再被面板投影静默吞掉，`mergeRoles` 只跳过对应角色；string/number 仍由 schema 拒绝。默认 preset 缺 control 时仅该 opt-in 角色失败并给出修复建议，不自动补 control，也不注册半成品。
+- 默认 Agent 预设缺 control 时仅该角色注册失败，日志给出具体原因，`/rolegroup doctor` 报告该角色失败，其它角色继续；非法 `teamCompatible` 值不再被面板投影静默丢弃，仅跳过对应角色。
+- 角色标签省略「角色：」前缀以减少模型名截断，委派标题与完整路由语义不变。
 
-Adds opt-in per-role Team compatibility with a settings checkbox and conditional control-only presets. Clarifies root Team mode, startup/recomposition fallback timing, diagnostics, export-only init, and message permission boundaries. Invalid flag values and missing control now produce role-scoped diagnostics where the existing configuration path permits it, without silent projection loss or partial registration.
+### 验证
+
+- `npm test` 220 passed；连续两次 `npm run build:client` 产物一致；`git diff --check` 与 `npm pack --dry-run` 通过。
+- DSH 0.2.2-rc.5 隔离实例验证 Team 核心链路：共享任务 claim/complete、lead reassign、child→lead 消息、角色不能再派生子会话，以及 `minimal` 失败与 `standard` 恢复；面板保存/刷新和中英帮助通过。
+- UNVERIFIED：其它 DSH 版本、headless/SDK、浏览器 console。
+
+Adds opt-in per-role Team compatibility, a settings checkbox, and init export of explicit `teamCompatible:true`. Enabled roles use control-only delegation with Host-gated shared-task tools; missing control or invalid values fail at role scope with diagnostics instead of silent loss or partial registration.
 
 ---
 

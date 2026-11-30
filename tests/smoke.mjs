@@ -210,8 +210,8 @@ ok('presets: 命名口径（v0.6/A1）', () => {
   assert.equal(PERSONA_PLUGIN, '@deepseek-ai/dsh-persona')
   assert.equal(DELEGATION_GROUP_ID, 'delegation')
   assert.equal(presetIdOf('analyst'), 'rolegroup-analyst')
-  assert.equal(presetDisplayName('analyst'), '角色：analyst')
-  assert.equal(presetDisplayName('analyst', 'qwen3.8-max'), '角色：analyst · qwen3.8-max')
+  assert.equal(presetDisplayName('analyst'), 'analyst')
+  assert.equal(presetDisplayName('analyst', 'qwen3.8-max'), 'analyst · qwen3.8-max')
 })
 
 ok('presets: cloneEntryList —— 纯对象/数组深拷，JsExpr 实例按引用保留（v0.6/A1）', () => {
@@ -255,7 +255,9 @@ ok('presets: baseRows 非法 / 缺 persona 行时兜底追加（v0.6/A1）', () 
 ok('presets: buildPresetDefinition 精确形状（v0.6/A1）', () => {
   const def = buildPresetDefinition(BASE_ROWS, PRESET_ROLE, 3)
   assert.equal(def.id, 'rolegroup-analyst')
-  assert.equal(def.name, '角色：analyst · qwen3.8-max')
+  assert.equal(def.name, 'analyst · qwen3.8-max')
+  assert.equal(def.name.includes('角色：'), false, '角色标签不得保留「角色：」前缀')
+  assert.ok(def.name.includes(' · qwen3.8-max'), '角色标签必须保留分隔符与模型名')
   assert.equal(def.description, '需求澄清 · qwen-token-plan-cn/qwen3.8-max')
   assert.equal(def.order, 203)
   assert.deepEqual(def.plugins.map((r) => r.id), ['persona', 'agent-instructions', 'tool-bash'])
@@ -946,8 +948,10 @@ ok('init: 显式 teamCompatible:true 随快照导出，false/缺省保持旧形�
   const root = fileURLToPath(new URL('..', import.meta.url))
   const zh = readFileSync(join(root, 'README.md'), 'utf8')
   const en = readFileSync(join(root, 'README.en.md'), 'utf8')
-  assert.ok(zh.includes('显式 `teamCompatible:true` 会随快照导出'), '中文 init 句须说明 true 随快照导出')
-  assert.ok(en.includes('explicit `teamCompatible:true` include that key in the snapshot'), '英文 init 句须说明 true 随快照导出')
+  assert.ok(zh.includes('显式 `teamCompatible:true` 会导出') && zh.includes('缺省或 `false` 省略该键'),
+    '中文 init 句须说明 true 导出、false/缺省省略')
+  assert.ok(en.includes('Explicit `teamCompatible:true` is exported') && en.includes('missing or `false` values omit the key'),
+    '英文 init 句须说明 true 导出、false/缺省省略')
 })
 
 await okAsync('command: /rolegroup init 只导出绑定文本、不写任何文件（v0.11/AC-2）', async () => {
@@ -5051,7 +5055,7 @@ await okAsync('docs: MODELS 表 = 内置默认（单一事实源）+ 中英一�
       assert.equal(doc.md.includes(banned), false, `${file} 面向用户，不得出现内部实现细节「${banned}」`)
     }
   }
-  // AC-6：README 里的角色数/测试数必须跟着代码走；版本徽章与 release 0.14.0 一致。
+  // AC-6：README 里的角色数/测试数必须跟着代码走；版本徽章与 release 0.15.0 一致。
   const zhReadme = readFileSync(join(root, 'README.md'), 'utf8')
   assert.ok(zhReadme.includes(`${BUILTIN_COUNT} 个在册角色`), `README 的 doctor 示例必须写 ${BUILTIN_COUNT} 个在册角色`)
   assert.ok(!/8 个(在册角色|「角色)/.test(zhReadme), 'README 不得残留「8 个角色」的旧数字')
@@ -5063,20 +5067,18 @@ await okAsync('docs: MODELS 表 = 内置默认（单一事实源）+ 中英一�
     assert.ok(md.includes('alt="7 roles"'), `${file} 的 roles badge alt 必须是 7`)
     assert.equal(md.includes('badge/roles-8-0f766e'), false, `${file} 不得保留 8 人 badge`)
     assert.equal(md.includes('alt="8 roles"'), false, `${file} 不得保留 8 人 badge alt`)
-    assert.ok(md.includes('badge/version-0.14.0-4D6BFE'), `${file} 的版本徽章必须随 release 更新`)
+    assert.ok(md.includes('badge/version-0.15.0-4D6BFE'), `${file} 的版本徽章必须随 release 更新`)
   }
-  assert.ok(zhReadme.includes('本文描述 **0.14.0**'), '中文顶部版本必须随 release 更新')
-  assert.ok(enReadme.includes('This README describes **0.14.0**'), '英文顶部版本必须随 release 更新')
+  assert.ok(zhReadme.includes('本文描述 **0.15.0**'), '中文顶部版本必须随 release 更新')
+  assert.ok(enReadme.includes('This README describes **0.15.0**'), '英文顶部版本必须随 release 更新')
   assert.ok(zhReadme.includes('文档回填、报告、spec 维护也走 `coder`'), '中文 README 必须写清文档改道')
   assert.ok(zhReadme.includes('纯文档任务以简报为规格') && zhReadme.includes('目标文件、事实来源与风格要求'),
     '中文 README 必须写清纯文档简报合同')
-  assert.ok(zhReadme.includes('旧 coder persona 不自动更新'), '中文 README 必须写清旧 coder 覆盖不迁移')
   assert.ok(enReadme.includes('Documentation backfill, reports, and spec maintenance also go to `coder`'),
     '英文 README 必须写清文档改道')
   assert.ok(enReadme.includes('a documentation-only brief is the spec')
     && enReadme.includes('target files, factual sources, and style requirements'),
     '英文 README 必须写清纯文档简报合同')
-  assert.ok(enReadme.includes('an old coder persona is not updated automatically'), '英文 README 必须写清旧 coder 覆盖不迁移')
   // AC-7：写作风格笔记是本机文件，不得入库
   assert.equal(existsSync(join(root, 'STYLE.md')), false, 'STYLE.md 不得出现在仓库里（应放 AGENTS.local.md）')
 })
@@ -5134,29 +5136,101 @@ ok('docs: README 中英图片引用落到 assets/（防止搬图/改名后公开
   }
 })
 
-await okAsync('T4：README 锁 Team 默认关/非执行期备用链/init 导出器，CHANGELOG 分开定位 Unreleased 与 0.14', async () => {
+await okAsync('docs: README 锁 Team/init/备用链用户语义，CHANGELOG 分开定位 0.15 与 0.14 历史', async () => {
   const root = fileURLToPath(new URL('..', import.meta.url))
   const zhReadme = readFileSync(join(root, 'README.md'), 'utf8')
   const enReadme = readFileSync(join(root, 'README.en.md'), 'utf8')
   const changelog = readFileSync(join(root, 'CHANGELOG.md'), 'utf8')
-  assert.match(zhReadme, /备用链仅在角色配置提供 fallbackModels 时生效/)
-  assert.match(enReadme, /Fallback chains apply only when a role configuration provides fallbackModels/)
-  assert.match(zhReadme, /降级与模型未广告预警可并存，预检风险使用实际备用路由/)
-  assert.match(enReadme, /degraded and model-unadvertised warnings can coexist, and preflight risk names the actual fallback route/)
+  const headingBlock = (md, heading) => {
+    const start = md.indexOf(heading)
+    assert.notEqual(start, -1, `缺少文档小节 ${heading}`)
+    const tail = md.slice(start + heading.length)
+    const next = tail.search(/^#{2,3} /m)
+    return next === -1 ? tail : tail.slice(0, next)
+  }
+  const zhFallback = headingBlock(zhReadme, '### 备用模型链')
+  const enFallback = headingBlock(enReadme, '### Fallback chains')
+  for (const [file, block, patterns] of [
+    ['README.md', zhFallback, [
+      /备用链仅在角色配置提供 fallbackModels 时生效/, /不继承内置链/,
+      /降级与模型未广告预警可并存/, /预检风险使用实际备用路由/,
+      /启动时/, /面板变更触发重组装/,
+      /子任务开始执行后[^。\n]*429[^。\n]*不会自动换模型重试/,
+    ]],
+    ['README.en.md', enFallback, [
+      /Fallback chains apply only when a role configuration provides fallbackModels/,
+      /does not inherit the built-in chain/, /degraded and model-unadvertised warnings can coexist/,
+      /preflight risk names the actual fallback route/, /at startup/, /panel change triggers recomposition/,
+      /Once a subtask has started[^\n]*429[^\n]*does not automatically switch models and retry/,
+    ]],
+  ]) {
+    for (const pattern of patterns) assert.match(block, pattern, `${file} 备用链缺少用户语义 ${pattern}`)
+  }
   assert.match(zhReadme, /无法复现的按 UNVERIFIED 处理/)
   assert.match(enReadme, /unreproducible facts are marked UNVERIFIED/)
 
-  // 三句分别独立断言：删任意一句都必须让本条红；不能用一个宽泛 Team 段落检查代替。
-  for (const [file, md, sentence] of [
-    ['README.md', zhReadme, '`teamCompatible` 按角色 opt-in，默认关闭；普通单次委派保持关闭，只有确实使用根会话 Team mode 时才逐角色开启。'],
-    ['README.en.md', enReadme, '`teamCompatible` is a per-role opt-in and is off by default; leave it off for ordinary one-off delegation and enable it per role only when you actually use root session Team mode.'],
-    ['README.md', zhReadme, '子任务开始执行后，429、timeout、流中断都不会自动换模型重试。'],
-    ['README.en.md', enReadme, 'Once a subtask has started, a 429, timeout, or interrupted stream does not automatically switch models and retry.'],
-    ['README.md', zhReadme, '`/rolegroup init` 只导出当前生效绑定的 JSONC 快照，供留档或比对；不写文件，不安装或迁移配置，不启用 Team，也不是重绑步骤。'],
-    ['README.en.md', enReadme, '`/rolegroup init` only exports a JSONC snapshot of the current effective bindings for archiving or comparison. It writes no file, installs or migrates no configuration, does not enable Team, and is not a rebinding step.'],
+  const zhTeam = headingBlock(zhReadme, '### Team 兼容（按角色开启）')
+  const enTeam = headingBlock(enReadme, '### Team compatibility (per-role opt-in)')
+  for (const [file, block, patterns] of [
+    ['README.md', zhTeam, [
+      /`teamCompatible` 默认关闭/, /普通委派保持关闭/, /Team 消息或共享任务/, /按角色勾选/,
+      /保存后对新会话生效/, /不会自动开启根会话 Team mode/,
+      /`team_task_\*`/, /只在根会话 Team mode 下出现/, /角色仍不能再派生子会话/,
+      /会话 permission preset 仍是写权限的硬边界/, /默认 Agent 预设需包含 control/,
+      /实测环境中/, /`standard` 可用/, /`minimal` 缺 control/, /缺失时仅该角色注册失败/,
+      /日志给出具体原因/, /`\/rolegroup doctor` 报告失败/, /其它角色继续/,
+    ]],
+    ['README.en.md', enTeam, [
+      /`teamCompatible` is off by default/, /ordinary delegation/, /Team messages or shared tasks/, /per role/,
+      /Saving applies to new sessions/, /does not turn on Team mode for the root session/,
+      /`team_task_\*`/, /only in root session Team mode/, /roles still cannot spawn child sessions/,
+      /session permission preset remains the hard boundary for writes/,
+      /default Agent preset must include control/, /in the tested environment/,
+      /`standard` works/, /`minimal` lacks control/, /only that role fails registration/, /log states the reason/,
+      /`\/rolegroup doctor` reports the failure/, /other roles continue/,
+    ]],
   ]) {
-    assert.ok(md.includes(sentence), `${file} 缺少必要句：${sentence}`)
+    for (const pattern of patterns) assert.match(block, pattern, `${file} Team 小节缺少用户语义 ${pattern}`)
   }
+
+  const zhInit = zhReadme.split('\n').find((line) => line.startsWith('`/rolegroup init` 打印'))
+  const enInit = enReadme.split('\n').find((line) => line.startsWith('`/rolegroup init` prints'))
+  assert.ok(zhInit && enInit, '两版 README 都必须保留 init 导出说明')
+  for (const [file, line, needles] of [
+    ['README.md', zhInit, ['供留档或比对', '不写文件', '显式 `teamCompatible:true` 会导出', '缺省或 `false` 省略该键']],
+    ['README.en.md', enInit, ['archiving or comparison', 'writes no file', 'Explicit `teamCompatible:true` is exported', 'missing or `false` values omit the key']],
+  ]) {
+    for (const needle of needles) assert.ok(line.includes(needle), `${file} init 说明缺少「${needle}」`)
+  }
+
+  assert.ok(zhReadme.includes('设置 → 角色配置'), '中文设置入口保持「角色配置」')
+  assert.ok(enReadme.includes('Settings → Role Routing'), '英文设置入口必须与 en.title 一致')
+  assert.equal(enReadme.includes('Settings → 角色配置'), false, '英文 README 不得回潮中文设置入口')
+  for (const [file, md, layout, legacyDirections] of [
+    ['README.md', zhReadme, '角色列表 + 单角色编辑器', /左侧角色列表|右侧单角色编辑器/],
+    ['README.en.md', enReadme, 'role list plus one-role editor', /role list on the left|one-role editor on the right/i],
+  ]) {
+    assert.ok(md.includes(layout), `${file} §5 必须保留无方向的角色列表 + 单角色编辑器说明`)
+    assert.doesNotMatch(md, legacyDirections, `${file} §5 不得回潮左右方向布局：${legacyDirections}`)
+  }
+  for (const [file, md] of [['README.md', zhReadme], ['README.en.md', enReadme]]) {
+    for (const pattern of [
+      /@deepseek-ai\/dsh-tool-subagent-control/, /delegation\.config\[\]/, /control schema/i,
+      /interrupt:false/, /maxDepth:1/, /interrupt_agent/, /单次专家委派|one-off specialist delegation/,
+    ]) {
+      assert.doesNotMatch(md, pattern, `${file} 公开面不得出现内部实现或旧表述 ${pattern}`)
+    }
+    assert.ok(md.includes('[CONTRIBUTING.md](CONTRIBUTING.md)'), `${file} 源码安装必须链接贡献指南`)
+    assert.doesNotMatch(md, /ln -sfn|cordis\.patch\.yml|home 层|home layer/i, `${file} 不得恢复 home 层备用安装`)
+  }
+  assert.ok(zhReadme.includes('<summary>从源码安装（开发或本地修改）</summary>'), '中文源码安装必须折叠')
+  assert.ok(enReadme.includes('<summary>Install from source (for development or local changes)</summary>'), '英文源码安装必须折叠')
+
+  const firstVersion = changelog.indexOf('## [')
+  assert.ok(firstVersion > 0, 'CHANGELOG 必须有版本块')
+  const preamble = changelog.slice(0, firstVersion)
+  assert.doesNotMatch(preamble, /0\.7\.0|dist-tags|npm[^\n]*latest/i, 'CHANGELOG 顶部不得保留内部里程碑史或动态 npm 注记')
+  assert.ok(changelog.slice(firstVersion).startsWith('## [0.15.0] — 2026-12-01'), '说明后必须直接进入 0.15.0 发布准备日')
 
   const changelogBlock = (version) => {
     const heading = `## [${version}]`
@@ -5165,7 +5239,7 @@ await okAsync('T4：README 锁 Team 默认关/非执行期备用链/init 导出�
     const next = changelog.indexOf('\n## [', start + heading.length)
     return changelog.slice(start, next === -1 ? changelog.length : next)
   }
-  // Unreleased 加入后，0.14 的历史 Breaking 仍须显式定位，不能误拿最新块充数。
+  // 0.14 的历史 Breaking 仍保留旧 persona 不自动迁移的保护，不要求 README 重复。
   const v014 = changelogBlock('0.14.0')
   assert.ok(v014.includes('### Breaking'), '0.14.0 必须保留内置 scribe 合并的 Breaking 记录')
   for (const needle of ['内置 `scribe` 并入 `coder`', '8 个降为 7 个', '旧 coder persona 不自动更新']) {
@@ -5173,20 +5247,34 @@ await okAsync('T4：README 锁 Team 默认关/非执行期备用链/init 导出�
   }
   assert.ok(v014.includes('Built-in `scribe` is merged into `coder`'), '0.14.0 历史块必须保留英文摘要')
 
-  const unreleased = changelogBlock('Unreleased')
-  for (const heading of ['### Added', '### Changed', '### Fixed']) {
-    assert.ok(unreleased.includes(heading), `Unreleased 缺少 ${heading}`)
+  const v015 = changelogBlock('0.15.0')
+  for (const heading of ['### Added', '### Changed', '### Fixed', '### 验证']) {
+    assert.ok(v015.includes(heading), `CHANGELOG 0.15.0 缺少 ${heading}`)
   }
   for (const needle of [
-    '角色行新增可选 `teamCompatible`，默认关闭',
-    'interrupt:false',
-    'maxDepth:1',
-    '`null` 等可穿过 schema 的非法值',
-    '默认 preset 缺 control',
-    'Adds opt-in per-role Team compatibility',
+    '默认关闭', '设置面板可按角色勾选', '保存后对新会话生效',
+    '`/rolegroup init` 的 JSONC 快照导出显式 `teamCompatible:true`',
+    'control-only', 'Host', '根会话 Team mode', '仅该角色注册失败',
+    '非法 `teamCompatible` 值不再被面板投影静默丢弃',
+    '角色标签省略「角色：」前缀以减少模型名截断', '委派标题与完整路由语义不变',
+    '220 passed', '连续两次 `npm run build:client` 产物一致', 'npm pack --dry-run',
+    'DSH 0.2.2-rc.5 隔离实例验证 Team 核心链路', 'claim/complete', 'lead reassign', 'child→lead',
+    '`minimal` 失败与 `standard` 恢复', 'UNVERIFIED：其它 DSH 版本、headless/SDK、浏览器 console',
   ]) {
-    assert.ok(unreleased.includes(needle), `CHANGELOG Unreleased 缺少「${needle}」`)
+    assert.ok(v015.includes(needle), `CHANGELOG 0.15.0 缺少「${needle}」`)
   }
+  const v015Fixed = headingBlock(v015, '### Fixed')
+  for (const pattern of [/日志给出具体原因/, /`\/rolegroup doctor` 报告该角色失败/, /其它角色继续/]) {
+    assert.match(v015Fixed, pattern, `CHANGELOG 0.15.0 Fixed 必须区分日志原因与 doctor 失败报告：${pattern}`)
+  }
+  assert.doesNotMatch(v015Fixed, /日志与\s*`\/rolegroup doctor`\s*给出具体原因/,
+    'doctor 只报告失败并提示看日志，不得声称它也给出具体原因')
+  assert.doesNotMatch(v015, /\bT0\b|\bT6\b|dist-tags|A\/B|Team modelSelection|control schema|README 中英补充/,
+    'CHANGELOG 0.15.0 不得保留内部验证编号、动态发布注记或含混文案')
+  const englishSummary = v015.replace(/\n---\s*$/, '').trim().split(/\n\s*\n/).at(-1)
+  const sentenceCount = (englishSummary.match(/[.!?](?=\s|$)/g) || []).length
+  assert.ok(sentenceCount >= 2 && sentenceCount <= 3, `0.15.0 英文摘要应为 2–3 句，实为 ${sentenceCount}`)
+  assert.doesNotMatch(englishSummary, /Verification:/, '英文摘要不得重复完整验证清单')
 })
 
 await okAsync('公开面卫生：追踪文件不得来自过程档案目录、不得含个人绝对路径（公开面纪律）', async () => {
@@ -5684,12 +5772,18 @@ ok('v0.15/T3: 真实 bundle 渲染 teamCompatible checkbox，事件传 boolean �
   checkbox = rendered.nodes.find((node) => node.type === 'input' && node.props.id === 'dsh-rg-analyst-teamCompatible')
   assert.equal(checkbox.props.disabled, true, 'saving 时 checkbox 必须禁用')
 
+  assert.equal(renderZh.title, '角色配置')
+  assert.equal(renderEn.title, 'Role Routing')
   for (const [lang, dict, needles] of [
-    ['zh', renderZh, ['默认关闭', '@deepseek-ai/dsh-tool-subagent-control', '根会话 Team mode', '非 Team', 'schema']],
-    ['en', renderEn, ['Off by default', '@deepseek-ai/dsh-tool-subagent-control', 'root session Team mode', 'non-Team', 'schema']],
+    ['zh', renderZh, ['默认关闭', 'Team 消息或共享任务', '根会话 Team mode', '保存后新会话生效', '默认 Agent 预设缺 control', '该角色注册失败', '/rolegroup doctor', '日志']],
+    ['en', renderEn, ['Off by default', 'Team messages or shared tasks', 'root session Team mode', 'Saving applies to new sessions', 'default Agent preset lacks control', 'role fails registration', '/rolegroup doctor', 'log']],
   ]) {
     assert.ok(typeof dict.fieldTeamCompatible === 'string' && dict.fieldTeamCompatible.length > 0, `${lang} label 缺失`)
     for (const needle of needles) assert.ok(dict.teamCompatibleHelp.includes(needle), `${lang} 帮助缺少「${needle}」：${dict.teamCompatibleHelp}`)
+    for (const pattern of [/@deepseek-ai\/dsh-tool-subagent-control/, /delegation\.config\[\]/, /direct child/i, /control schema|schema cost/i]) {
+      assert.doesNotMatch(dict.teamCompatibleHelp, pattern, `${lang} 帮助不得恢复内部实现细节 ${pattern}`)
+    }
+    assert.doesNotMatch(dict.teamCompatibleHelp, /[<>`*]/, `${lang} 帮助必须保持纯文本`)
   }
 })
 

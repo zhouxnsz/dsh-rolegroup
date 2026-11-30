@@ -106,7 +106,7 @@ graph/team 运行时）。它有值得学的点（**能力矩阵进系统提示*
   刻意留空，让各模型使用默认档位。
 - **子代理 UI 不显示模型**：`dsh-subagent` 的 descriptor 已有 `agentModel`，但
   `dsh-client-ui-subagent` 没有独立 model chip。插件把模型写进 **Agent Preset 名称**
-  （`presetDisplayName` → header 角色标签显示 `角色：scout · deepseek-flash`）和 **subagent label**
+  （`presetDisplayName` → header 角色标签显示 `scout · deepseek-flash`）和 **subagent label**
   （`roleAnnouncement` 要求父模型把 `provider/model` 写进 `description`）；根治仍需上游 UI 显示 descriptor
   或提供 slot。
 - **设置页导航图标走官方 `settings.section.icon` 槽位**（0.2.2-rc.5 起）：registration id 必须等于目标
