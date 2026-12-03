@@ -1,13 +1,13 @@
-// dsh-rolegroup client — page shell and inline editor for the provider-grouped binding table.
-// Selection and drafts belong to the controller; only expansion and provider pinning live here.
+// dsh-rolegroup client — card wall, standalone role detail, and shared save feedback.
+// Drafts and selection belong to the controller; only local navigation lives here.
 // Every user-visible string goes through props.t with keys from locales.js.
 
 import { useState } from 'react'
 import { PLUGIN_REPO_URL, PLUGIN_VERSION } from './meta.js'
 import { CARD_CSS } from './styles.js'
-import { distinctModels, fallbackCount, providerGroups } from './bindings.js'
-import { Chip, Field, LinkButton, SelectField, StatusPill, TextAreaField } from './ui.jsx'
-import { BindingTable } from './views/table.jsx'
+import { distinctModels, fallbackCount, providerGroups, routeText } from './bindings.js'
+import { Avatar, Chip, Field, LinkButton, SelectField, StatusPill, TextAreaField } from './ui.jsx'
+import { RoleCards } from './views/cards.jsx'
 
 const CSS_TAG_ID = 'dsh-rolegroup/card.jsx'
 if (typeof document !== 'undefined' && document.querySelector('style[data-plugin-css=' + JSON.stringify(CSS_TAG_ID) + ']') === null) {
@@ -39,20 +39,25 @@ const ERROR_KEYS = {
 export function RolegroupCard(props) {
   const { t } = props
   const state = props.useRolegroupCard((snapshot) => snapshot)
-  // The controller always has a selected row. Collapse that initial row so the default page is
-  // a binding table, and keep the controller untouched. A null collapsedName opens new selections.
-  const [collapsedName, setCollapsedName] = useState(() => state.selectedToolName ?? null)
-  const [pin, setPin] = useState(null)
+  const [view, setView] = useState('list')
+  const [detailName, setDetailName] = useState(null)
+  const [pendingAdd, setPendingAdd] = useState(false)
 
   if (props.view === 'summary') return t('description')
 
   const rows = state.rows ?? []
   const gaps = state.routeGaps ?? []
   const disabled = !state.available || !state.writable || state.saving
-  const expandedRow = state.selectedRow?.toolName === collapsedName ? null : state.selectedRow
-  // Renaming a custom role changes toolName. Carry the existing pin to the new name instead of
-  // dropping the row into its edited provider group in the middle of an editing session.
-  const activePin = pin && expandedRow ? { ...pin, toolName: expandedRow.toolName } : pin
+  // A newly added role follows selectedToolName so renaming it cannot lose the detail route.
+  // The pending flag is resolved from the next projection; no state is written during render.
+  // If the draft is discarded the pending role vanishes and selection falls back to a built-in
+  // role, so detail resolution must fall back to the list instead of opening that role.
+  const pendingRow = pendingAdd && state.selectedRow?.isCustom ? state.selectedRow : null
+  const activeDetailName = pendingAdd ? pendingRow?.toolName : detailName
+  const detailRow = view === 'detail'
+    ? rows.find((row) => row.toolName === activeDetailName) ?? null
+    : null
+  const activeView = view === 'detail' && detailRow !== null ? 'detail' : 'list'
   const head = (
     <div className="dsh-rg-headBlock">
       <div className="dsh-rg-head">
@@ -73,6 +78,7 @@ export function RolegroupCard(props) {
           </a>
         </div>
       </div>
+      <p className="dsh-rg-description">{t('pageDescription')}</p>
     </div>
   )
 
@@ -119,24 +125,33 @@ export function RolegroupCard(props) {
   })
 
   const openRole = (row) => {
-    if (expandedRow?.toolName === row.toolName) {
-      setCollapsedName(row.toolName)
-      setPin(null)
-      return
-    }
     props.selectRole(row.toolName)
-    setCollapsedName(null)
-    setPin({ toolName: row.toolName, provider: row.provider })
+    setDetailName(row.toolName)
+    setPendingAdd(false)
+    setView('detail')
+  }
+
+  const backToList = () => {
+    setView('list')
+    setDetailName(null)
+    setPendingAdd(false)
   }
 
   const addRole = () => {
     props.addRole()
-    setCollapsedName(null)
-    setPin(null)
+    setDetailName(null)
+    setPendingAdd(true)
+    setView('detail')
   }
 
-  const renderEditor = (row, editorId) => {
+  const removeRole = (toolName) => {
+    props.removeRole(toolName)
+    backToList()
+  }
+
+  const renderEditor = (row) => {
     const prefix = `dsh-rg-${row.toolName}`
+    const editorId = `dsh-rg-editor-${row.toolName}`
     const routeHelpId = `${prefix}-route-help`
     const effortsHelpId = `${prefix}-efforts-help`
     const toolNameHelpId = `${prefix}-toolName-help`
@@ -166,9 +181,6 @@ export function RolegroupCard(props) {
       ...(row.reasoningEffort !== '' && !efforts.some((effort) => effort.id === row.reasoningEffort)
         ? [<option key="legacy" value={row.reasoningEffort}>{row.reasoningEffort}</option>] : []),
     ]
-    const beforeProviderEdit = () => {
-      if (pin?.toolName !== row.toolName) setPin({ toolName: row.toolName, provider: row.provider })
-    }
     const modelFooter = (
       <>
         {renderFieldError(row, 'model')}
@@ -180,117 +192,109 @@ export function RolegroupCard(props) {
       </>
     )
     return (
-      <section className="dsh-rg-editorModule" id={editorId} role="group" aria-labelledby={`${editorId}-title`} key={row.toolName}>
-        <div className="dsh-rg-editorHead">
-          <h3 className="dsh-rg-editorTitle" id={`${editorId}-title`}>
-            <span>{row.toolName}</span>
-            <Chip>{row.isCustom ? t('roleCustom') : t('roleBuiltin')}</Chip>
-            {row.modified ? <StatusPill tone="warn">{t('modified')}</StatusPill> : null}
-          </h3>
-          {row.isCustom ? (
-            <button
-              type="button"
-              className="dsh-rg-remove dsh-rg-removeEditor"
-              disabled={disabled}
-              onClick={() => { setPin(null); props.removeRole(row.toolName) }}
-            >{t('removeRole')}</button>
-          ) : null}
-        </div>
-
-        <div className="dsh-rg-routeFields">
-          {catalogReady ? (
-            <SelectField
-              id={`${prefix}-provider`}
-              label={t('fieldProvider')}
-              field="provider"
-              className={row.invalidFields.includes('provider') ? 'dsh-rg-invalid' : ''}
-              value={row.provider}
-              disabled={disabled}
-              onChange={(event) => { beforeProviderEdit(); props.editRole(row.toolName, 'provider', event.target.value) }}
-              error={renderFieldError(row, 'provider')}
-              {...invalidProps(row, 'provider', routeHelpId)}
-            >{providerOptions}</SelectField>
-          ) : (
-            <Field id={`${prefix}-provider`} label={t('fieldProvider')} field="provider" error={renderFieldError(row, 'provider')}>
-              <input
+      <section className="dsh-rg-detailForm" id={editorId} role="group" aria-labelledby={`${editorId}-title`}>
+        <section className="dsh-rg-formSection" aria-label={t('sectionRouting')}>
+          <h3 className="dsh-rg-sectionTitle">{t('sectionRouting')}</h3>
+          <div className="dsh-rg-routeFields">
+            {catalogReady ? (
+              <SelectField
                 id={`${prefix}-provider`}
+                label={t('fieldProvider')}
+                field="provider"
                 className={row.invalidFields.includes('provider') ? 'dsh-rg-invalid' : ''}
                 value={row.provider}
                 disabled={disabled}
-                onChange={(event) => { beforeProviderEdit(); props.editRole(row.toolName, 'provider', event.target.value) }}
+                onChange={(event) => props.editRole(row.toolName, 'provider', event.target.value)}
+                error={renderFieldError(row, 'provider')}
                 {...invalidProps(row, 'provider', routeHelpId)}
-              />
-            </Field>
-          )}
+              >{providerOptions}</SelectField>
+            ) : (
+              <Field id={`${prefix}-provider`} label={t('fieldProvider')} field="provider" error={renderFieldError(row, 'provider')}>
+                <input
+                  id={`${prefix}-provider`}
+                  className={row.invalidFields.includes('provider') ? 'dsh-rg-invalid' : ''}
+                  value={row.provider}
+                  disabled={disabled}
+                  onChange={(event) => props.editRole(row.toolName, 'provider', event.target.value)}
+                  {...invalidProps(row, 'provider', routeHelpId)}
+                />
+              </Field>
+            )}
 
-          {catalogReady ? (
-            <SelectField
-              id={`${prefix}-model`}
-              label={t('fieldModel')}
-              field="model"
-              className={row.invalidFields.includes('model') ? 'dsh-rg-invalid' : ''}
-              value={row.model}
-              disabled={disabled}
-              onChange={(event) => props.editRole(row.toolName, 'model', event.target.value)}
-              error={modelFooter}
-              {...invalidProps(row, 'model', routeHelpId)}
-            >{modelOptions}</SelectField>
-          ) : (
-            <Field id={`${prefix}-model`} label={t('fieldModel')} field="model" error={modelFooter}>
-              <input
+            {catalogReady ? (
+              <SelectField
                 id={`${prefix}-model`}
+                label={t('fieldModel')}
+                field="model"
                 className={row.invalidFields.includes('model') ? 'dsh-rg-invalid' : ''}
                 value={row.model}
                 disabled={disabled}
                 onChange={(event) => props.editRole(row.toolName, 'model', event.target.value)}
+                error={modelFooter}
                 {...invalidProps(row, 'model', routeHelpId)}
-              />
-            </Field>
-          )}
+              >{modelOptions}</SelectField>
+            ) : (
+              <Field id={`${prefix}-model`} label={t('fieldModel')} field="model" error={modelFooter}>
+                <input
+                  id={`${prefix}-model`}
+                  className={row.invalidFields.includes('model') ? 'dsh-rg-invalid' : ''}
+                  value={row.model}
+                  disabled={disabled}
+                  onChange={(event) => props.editRole(row.toolName, 'model', event.target.value)}
+                  {...invalidProps(row, 'model', routeHelpId)}
+                />
+              </Field>
+            )}
 
-          {catalogReady && modelInfo !== undefined && efforts.length > 0 ? (
-            <SelectField
-              id={`${prefix}-reasoningEffort`}
-              label={t('fieldReasoningEffort')}
-              field="reasoningEffort"
-              className={row.invalidFields.includes('reasoningEffort') ? 'dsh-rg-invalid' : ''}
-              value={row.reasoningEffort}
-              disabled={disabled}
-              onChange={(event) => props.editRole(row.toolName, 'reasoningEffort', event.target.value)}
-              error={renderFieldError(row, 'reasoningEffort')}
-              {...invalidProps(row, 'reasoningEffort', routeHelpId)}
-            >{effortOptions}</SelectField>
-          ) : !catalogReady || modelInfo === undefined ? (
-            <Field id={`${prefix}-reasoningEffort`} label={t('fieldReasoningEffort')} field="reasoningEffort" error={renderFieldError(row, 'reasoningEffort')}>
-              <input
+            {catalogReady && modelInfo !== undefined && efforts.length > 0 ? (
+              <SelectField
                 id={`${prefix}-reasoningEffort`}
+                label={t('fieldReasoningEffort')}
+                field="reasoningEffort"
                 className={row.invalidFields.includes('reasoningEffort') ? 'dsh-rg-invalid' : ''}
                 value={row.reasoningEffort}
                 disabled={disabled}
-                placeholder={defaultLabel}
                 onChange={(event) => props.editRole(row.toolName, 'reasoningEffort', event.target.value)}
+                error={renderFieldError(row, 'reasoningEffort')}
                 {...invalidProps(row, 'reasoningEffort', routeHelpId)}
-              />
-            </Field>
-          ) : null}
-        </div>
-        <p className="dsh-rg-help" id={routeHelpId}>{t(catalogReady ? 'catalogReadyRoute' : 'catalogTextRoute')}</p>
+              >{effortOptions}</SelectField>
+            ) : !catalogReady || modelInfo === undefined ? (
+              <Field id={`${prefix}-reasoningEffort`} label={t('fieldReasoningEffort')} field="reasoningEffort" error={renderFieldError(row, 'reasoningEffort')}>
+                <input
+                  id={`${prefix}-reasoningEffort`}
+                  className={row.invalidFields.includes('reasoningEffort') ? 'dsh-rg-invalid' : ''}
+                  value={row.reasoningEffort}
+                  disabled={disabled}
+                  placeholder={defaultLabel}
+                  onChange={(event) => props.editRole(row.toolName, 'reasoningEffort', event.target.value)}
+                  {...invalidProps(row, 'reasoningEffort', routeHelpId)}
+                />
+              </Field>
+            ) : null}
+          </div>
+          <p className="dsh-rg-help" id={routeHelpId}>{t(catalogReady ? 'catalogReadyRoute' : 'catalogTextRoute')}</p>
+        </section>
 
-        <TextAreaField
-          id={`${prefix}-summary`}
-          label={t('fieldSummary')}
-          field="summary"
-          className="dsh-rg-summaryInput"
-          value={row.summary}
-          disabled={disabled}
-          onChange={(event) => props.editRole(row.toolName, 'summary', event.target.value)}
-        />
+        <hr className="dsh-rg-divider" />
+
+        <section className="dsh-rg-formSection" aria-label={t('sectionSummary')}>
+          <h3 className="dsh-rg-sectionTitle">{t('sectionSummary')}</h3>
+          <TextAreaField
+            id={`${prefix}-summary`}
+            label={t('fieldSummary')}
+            field="summary"
+            className="dsh-rg-summaryInput"
+            value={row.summary}
+            disabled={disabled}
+            onChange={(event) => props.editRole(row.toolName, 'summary', event.target.value)}
+          />
+        </section>
 
         <details className="dsh-rg-advanced" data-advanced={row.toolName}>
           <summary>
             <span>{t('advancedHeading')}</span>{' '}
             <span className="dsh-rg-advancedSummary">
-              {`${t('sectionFallback')} (${fallbackCount(row)}) · ${t('fieldTeamCompatible')} · ${t('fieldPersona')} · ${t('fieldToolName')}`}
+              {`${t('sectionFallback')} ${fallbackCount(row)} · ${t('fieldTeamCompatible')} · ${t('fieldPersona')} · ${t('fieldToolName')}`}
             </span>
           </summary>
           <div className="dsh-rg-advancedContent">
@@ -364,83 +368,116 @@ export function RolegroupCard(props) {
     )
   }
 
+  const notices = (
+    <div className="dsh-rg-globalNotices">
+      {!state.writable ? <p className="dsh-rg-notice" role="status">{t('notWritable')}</p> : null}
+      {state.catalog.status === 'loading' ? <p className="dsh-rg-notice" role="status">{t('catalogLoading')}</p> : null}
+      {state.catalog.status === 'error' ? (
+        <div className="dsh-rg-catalogError" role="alert">
+          <span>{t('catalogError')}</span>
+          <button type="button" disabled={state.saving} onClick={props.retryCatalog}>{t('retryCatalog')}</button>
+        </div>
+      ) : null}
+      {state.catalog.partial ? <p className="dsh-rg-notice">{t('catalogPartial')}</p> : null}
+      {gaps.length > 0 ? (
+        <div className="dsh-rg-gapNotice" role="status">
+          <span>{gaps.length} {t('routeGapNotice')}</span>
+          <button type="button" disabled={disabled} onClick={props.fillUnavailableRoutes}>{t('fillRoutes')}</button>
+        </div>
+      ) : null}
+    </div>
+  )
+
+  const about = (
+    <details className="dsh-rg-layer">
+      <summary>{t('aboutHeading')}</summary>
+      <p>{t('layerNote')}</p>
+      <p>{t('liveHint')}</p>
+      <p>
+        {t('modelsDocHint')}{' '}
+        <a href={`${PLUGIN_REPO_URL}/blob/main/MODELS.md`} target="_blank" rel="noreferrer">MODELS.md</a>
+      </p>
+    </details>
+  )
+
   return (
     <div className="dsh-rg-card">
-      {head}
-      <div className="dsh-rg-summaryLine">
-        <p className="dsh-rg-summaryText">
-          {`${rows.length} ${t('roleUnit')} · ${providerCount} ${t('providerCount')} · ${distinctModels(rows)} ${t('modelCount')}`}
-        </p>
-        <StatusPill className={`dsh-rg-status${state.mode === 'custom' ? ' dsh-rg-statusOn' : ''}`}>
-          {state.mode === 'custom'
-            ? `${t('statusCustom')} · ${state.overrides ?? 0} ${t('overridesCount')}`
-            : t('statusOfficial')}
-        </StatusPill>
-      </div>
-
-      <div className="dsh-rg-globalNotices">
-        {!state.writable ? <p className="dsh-rg-notice" role="status">{t('notWritable')}</p> : null}
-        {state.catalog.status === 'loading' ? <p className="dsh-rg-notice" role="status">{t('catalogLoading')}</p> : null}
-        {state.catalog.status === 'error' ? (
-          <div className="dsh-rg-catalogError" role="alert">
-            <span>{t('catalogError')}</span>
-            <button type="button" disabled={state.saving} onClick={props.retryCatalog}>{t('retryCatalog')}</button>
+      {activeView === 'list' ? (
+        <>
+          {head}
+          <div className="dsh-rg-summaryLine">
+            <p className="dsh-rg-summaryText">
+              {`${rows.length} ${t('roleCount')} · ${providerCount} ${t('providerCount')} · ${distinctModels(rows)} ${t('modelCount')}`}
+            </p>
+            <StatusPill className={`dsh-rg-status${state.mode === 'custom' ? ' dsh-rg-statusOn' : ''}`}>
+              {state.mode === 'custom'
+                ? `${t('statusCustom')} · ${state.overrides ?? 0} ${t('overridesCount')}`
+                : t('statusOfficial')}
+            </StatusPill>
           </div>
-        ) : null}
-        {state.catalog.partial ? <p className="dsh-rg-notice">{t('catalogPartial')}</p> : null}
-        {gaps.length > 0 ? (
-          <div className="dsh-rg-gapNotice" role="status">
-            <span>{gaps.length} {t('routeGapNotice')}</span>
-            <button type="button" disabled={disabled} onClick={props.fillUnavailableRoutes}>{t('fillRoutes')}</button>
+          {notices}
+          {rows.length > 0 ? (
+            <RoleCards rows={rows} t={t} gaps={gaps} onOpen={openRole} disabled={state.saving} />
+          ) : (
+            <div className="dsh-rg-cardsEmpty">
+              <p className="dsh-rg-empty">{state.takeover ? t('emptyTakeover') : t('emptyNotTakeover')}</p>
+              <p className="dsh-rg-help">{t('cardsEmptyHint')}</p>
+            </div>
+          )}
+          <div className="dsh-rg-tableFooter">
+            <button type="button" className="dsh-rg-add" disabled={disabled} onClick={addRole}>+ {t('addRole')}</button>
+            {state.mode === 'custom' ? (
+              <LinkButton className="dsh-rg-restore" title={t('restoreOfficialHint')} disabled={disabled} onClick={props.restoreOfficial}>
+                {t('restoreOfficial')}
+              </LinkButton>
+            ) : null}
           </div>
-        ) : null}
-      </div>
+        </>
+      ) : (
+        <div className="dsh-rg-roleDetail" data-role-detail={detailRow.toolName}>
+          <button type="button" className="dsh-rg-back" data-back-to-list="true" disabled={state.saving} onClick={backToList}>
+            <span aria-hidden="true">‹</span> {t('backToList')}
+          </button>
+          <div className="dsh-rg-detailHead">
+            <Avatar name={detailRow.toolName} provider={detailRow.provider} size="detail" />
+            <div className="dsh-rg-detailIdentity">
+              <h2 className="dsh-rg-detailName" id={`dsh-rg-editor-${detailRow.toolName}-title`}>{detailRow.toolName}</h2>
+              <div className="dsh-rg-detailRoute" aria-label={t('routeLabel')}>{routeText(detailRow)}</div>
+            </div>
+            <div className="dsh-rg-detailBadges">
+              <Chip>{detailRow.isCustom ? t('roleCustom') : t('roleBuiltin')}</Chip>
+              {detailRow.modified ? <StatusPill tone="warn">{t('modified')}</StatusPill> : null}
+            </div>
+            {detailRow.isCustom ? (
+              <button
+                type="button"
+                className="dsh-rg-remove dsh-rg-removeEditor"
+                title={t('deleteRoleHint')}
+                disabled={disabled}
+                onClick={() => removeRole(detailRow.toolName)}
+              >{t('removeRole')}</button>
+            ) : null}
+          </div>
+          {notices}
+          {renderEditor(detailRow)}
+        </div>
+      )}
 
-      {rows.length > 0 ? (
-        <BindingTable
-          rows={rows}
-          t={t}
-          pin={activePin}
-          gaps={gaps}
-          expandedName={expandedRow?.toolName ?? null}
-          onOpen={openRole}
-          renderEditor={renderEditor}
-          disabled={state.saving}
-        />
-      ) : <p className="dsh-rg-empty">{state.takeover ? t('emptyTakeover') : t('emptyNotTakeover')}</p>}
-
-      <div className="dsh-rg-tableFooter">
-        <button type="button" className="dsh-rg-add" disabled={disabled} onClick={addRole}>+ {t('addRole')}</button>
-        {state.mode === 'custom' ? (
-          <LinkButton className="dsh-rg-restore" title={t('restoreOfficialHint')} disabled={disabled} onClick={props.restoreOfficial}>
-            {t('restoreOfficial')}
-          </LinkButton>
-        ) : null}
-      </div>
-
-      <details className="dsh-rg-layer">
-        <summary>{t('aboutHeading')}</summary>
-        <p>{t('layerNote')}</p>
-        <p>{t('liveHint')}</p>
-        <p>
-          {t('modelsDocHint')}{' '}
-          <a href={`${PLUGIN_REPO_URL}/blob/main/MODELS.md`} target="_blank" rel="noreferrer">MODELS.md</a>
-        </p>
-      </details>
+      {about}
 
       {showSavebar ? (
         <footer className="dsh-rg-savebar" data-savebar="true">
-          <p
-            className="dsh-rg-saveFeedback"
-            role={feedbackIsAlert ? 'alert' : 'status'}
-            aria-live={feedbackIsAlert ? 'assertive' : 'polite'}
-          >{feedbackCopy}</p>
-          {state.dirty || state.saving ? (
-            <div className="dsh-rg-actions">
-              <button type="button" disabled={disabled || !state.dirty} onClick={props.discard}>{t('discard')}</button>
-              <button type="button" className="dsh-rg-save" disabled={disabled || !state.dirty} onClick={props.save}>{t('save')}</button>
-            </div>
-          ) : null}
+            <p
+              className="dsh-rg-saveFeedback"
+              role={feedbackIsAlert ? 'alert' : 'status'}
+              aria-live={feedbackIsAlert ? 'assertive' : 'polite'}
+            >{feedbackCopy}</p>
+            {state.dirty || state.saving ? (
+              <div className="dsh-rg-actions">
+                <button type="button" disabled={disabled || !state.dirty} onClick={props.discard}>{t('discard')}</button>
+                <button type="button" className="dsh-rg-save" disabled={disabled || !state.dirty} onClick={props.save}>{t('save')}</button>
+              </div>
+            ) : null}
         </footer>
       ) : null}
     </div>

@@ -192,21 +192,21 @@ The default Agent preset must include control; in the tested environment, `stand
 ## 5. Settings panel
 
 - **Entry**: Settings → Role Routing.
-- **Layout**: a provider-grouped binding table, one row per role (name / model / fallback count). Click a row to expand its editor in place; the default page lists bindings without opening a form.
-- **Summary**: the header shows "7 roles · 3 providers · 4 models" plus the configuration source (official defaults or panel overrides).
-- **Common vs advanced**: provider, model, reasoning effort (the control is hidden when the model declares none), and summary stay up front; fallback routes, Team compatibility, persona, and the tool name live under Advanced, closed by default.
-- **Drafts**: switching roles keeps every draft; the save bar appears only with unsaved changes or save feedback, and takes no space when the table is clean.
-- **Disabled state**: no save bar while clean; Discard and Save become available once a field changes. Use the X in the top-right to close the panel.
-- **Custom roles**: removed from the expanded editor; built-in roles have no remove control. Restore official defaults sits at the end of the table and only appears while the panel overrides the built-in table.
+- **Layout**: the default page is a two-column wall of provider-grouped role cards, each showing the role name, model, and fallback count. Click a card to open its standalone editor; "‹ All roles" returns to the card wall. Narrow containers use one column.
+- **Summary**: the list header shows "7 roles · 3 providers · 4 models" plus the configuration source (official defaults or panel overrides); the detail page does not repeat these statistics.
+- **Common vs advanced**: the detail page keeps provider, model, reasoning effort (the control is hidden when the model declares none), and summary up front; fallback routes, Team compatibility, persona, and the tool name live under Advanced, closed by default.
+- **Drafts**: returning from the detail page to the list keeps every draft. The save bar works in both views and appears only with unsaved changes or save feedback; it takes no space while clean.
+- **Disabled state**: no save bar while clean; Discard and Save become available once a field changes. Returning to the list remains available when settings are read-only. Use the X in the top-right to close the panel.
+- **Custom roles**: adding one opens its detail page directly. Delete a custom role from its detail page to return to the list; built-in roles have no delete control. Restore official defaults appears only at the end of the list while the panel overrides the built-in table.
 - **Fallback routes**: read-only in configured order, with an explicit empty-chain message; they show saved configuration, not the route actually used at runtime.
 - **Team compatibility**: opt in per role; see [§4](#4-configuration) for when to enable it and the limits.
 - **Failures**: validation, write, and conflict failures keep the draft so you can fix it and retry, or discard it explicitly.
 
 <p align="center">
-  <img src="assets/screenshots/rolegroup-settings-panel.png" alt="Settings → Role Routing: a provider-grouped binding table listing each role and its bound model" width="820">
+  <img src="assets/screenshots/rolegroup-settings-panel.png" alt="Settings → Role Routing: role cards grouped by provider" width="820">
 </p>
 
-<sub><i>Settings → Role Routing: seven roles with their providers and models on one screen; click a row to expand the editor, and the save bar appears only with unsaved changes.</i></sub>
+<sub><i>Settings → Role Routing: seven role cards grouped by provider; click a card for its standalone editor, return without losing drafts, and see the save bar only with unsaved changes or save feedback.</i></sub>
 
 ## 6. Diagnostics
 

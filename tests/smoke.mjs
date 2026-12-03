@@ -4051,8 +4051,8 @@ ok('controller: 遗留 scribe 作为自定义行保留、旧 coder persona 不�
   assert.equal(scope.calls.mutate.length, 0, '删除只起草稿，不自动保存')
 })
 
-// --- v0.16 binding-table pure projections: grouping/pin/model counts/status combinations ---
-ok('v0.16/bindings: providerGroups 保持组内原序、空 provider 沉底，pin 只冻结目标行', () => {
+// --- v0.17 role-card pure projections: grouping/model counts/status combinations ---
+ok('v0.17/bindings: providerGroups 保持组内原序、空 provider 沉底，不再接收 pin', () => {
   const rows = [
     { toolName: 'empty', provider: '', model: 'none' },
     { toolName: 'a', provider: 'p1', model: 'm1' },
@@ -4064,9 +4064,7 @@ ok('v0.16/bindings: providerGroups 保持组内原序、空 provider 沉底，pi
     { provider: 'p2', rows: [rows[2]] },
     { provider: '', rows: [rows[0]] },
   ])
-  const pinned = providerGroups(rows, { toolName: 'a', provider: 'p2' })
-  assert.deepEqual(pinned.find((group) => group.provider === 'p2').rows.map((row) => row.toolName), ['a', 'b'])
-  assert.deepEqual(pinned.find((group) => group.provider === 'p1').rows.map((row) => row.toolName), ['c'])
+  assert.equal(providerGroups.length, 1, 'pin 只服务行内展开；卡片墙不得保留该参数')
   assert.deepEqual(providerGroups(rows).find((group) => group.provider === 'p1').rows.map((row) => row.toolName), ['a', 'c'],
     '纯函数不得改写输入行的 provider')
 })
@@ -5254,13 +5252,13 @@ await okAsync('docs: README 锁 Team/init/备用链用户语义，CHANGELOG 分�
   assert.ok(enReadme.includes('Settings → Role Routing'), '英文设置入口必须与 en.title 一致')
   assert.equal(enReadme.includes('Settings → 角色配置'), false, '英文 README 不得回潮中文设置入口')
   for (const [file, md, layout, legacyDirections] of [
-    ['README.md', zhReadme, ['按 provider 分组的绑定表', '点行在原地展开编辑'], /左侧角色列表|右侧单角色编辑器/],
-    ['README.en.md', enReadme, ['provider-grouped binding table', 'expand its editor in place'], /role list on the left|one-role editor on the right/i],
+    ['README.md', zhReadme, ['按 provider 分组的两列角色卡片', '独立编辑页', '返回列表不丢草稿'], /点行在原地展开编辑|左侧角色列表|右侧单角色编辑器/],
+    ['README.en.md', enReadme, ['provider-grouped role cards', 'standalone editor', 'returning from the detail page to the list keeps every draft'], /expand its editor in place|role list on the left|one-role editor on the right/i],
   ]) {
     for (const phrase of layout) {
-      assert.ok(md.includes(phrase), `${file} §5 必须保留分组绑定表 + 行内展开说明：${phrase}`)
+      assert.ok(md.includes(phrase), `${file} §5 必须保留卡片墙 + 独立编辑页 + 草稿说明：${phrase}`)
     }
-    assert.doesNotMatch(md, legacyDirections, `${file} §5 不得回潮左右方向布局：${legacyDirections}`)
+    assert.doesNotMatch(md, legacyDirections, `${file} §5 不得回潮行内展开或左右方向布局：${legacyDirections}`)
   }
   for (const [file, md] of [['README.md', zhReadme], ['README.en.md', enReadme]]) {
     for (const pattern of [
@@ -5357,14 +5355,14 @@ await okAsync('公开面卫生：追踪文件不得来自过程档案目录、�
   assert.deepEqual(persons, [], `追踪文件含个人绝对路径：${persons.slice(0, 5).join(' | ')}`)
 })
 
-await okAsync('client-locales: 词典 zh/en parity，card/table 每个静态 t() key 均在词典中（v0.16 组件拆分）', async () => {
+await okAsync('client-locales: 词典 zh/en parity，card/cards 每个静态 t() key 均在词典中（v0.17 组件拆分）', async () => {
   const { zh, en } = await import(new URL('../src/client/locales.js', import.meta.url))
   assert.deepEqual(Object.keys(en).sort(), Object.keys(zh).sort(), 'zh/en 词典 key 集必须 parity')
   const card = readFileSync(fileURLToPath(new URL('../src/client/card.jsx', import.meta.url)), 'utf8')
-  const table = readFileSync(fileURLToPath(new URL('../src/client/views/table.jsx', import.meta.url)), 'utf8')
-  // v0.16 把行文案拆到 table.jsx；词典检查必须随组件边界扩展，不能只查页壳。
-  const keys = [...`${card}\n${table}`.matchAll(/(?:^|[^\w.])t\(\s*'([A-Za-z][\w]*)'/g)].map((m) => m[1])
-  assert.ok(keys.length > 0, 'card/table 必须经 t() 读取文案')
+  const cards = readFileSync(fileURLToPath(new URL('../src/client/views/cards.jsx', import.meta.url)), 'utf8')
+  // 卡片文案拆到 cards.jsx；词典检查必须随组件边界扩展，不能只查页壳。
+  const keys = [...`${card}\n${cards}`.matchAll(/(?:^|[^\w.])t\(\s*'([A-Za-z][\w]*)'/g)].map((m) => m[1])
+  assert.ok(keys.length > 0, 'card/cards 必须经 t() 读取文案')
   for (const key of new Set(keys)) {
     assert.ok(Object.hasOwn(zh, key), `card.jsx 的 t('${key}') 缺 zh 词条`)
     assert.ok(Object.hasOwn(en, key), `card.jsx 的 t('${key}') 缺 en 词条`)
@@ -5482,12 +5480,14 @@ await okAsync('client-card: 已接管 → 状态行与空态都切到接管语�
   assert.ok(/state\.mode === 'custom' \? ' dsh-rg-statusOn' : ''/.test(card), '状态点必须只在自定义覆盖态点亮')
 })
 
-ok('client-card: 内置行无删除，自定义删除只留在展开编辑器（IA §10.3 移除列表级删除）', () => {
+ok('client-card: 内置卡片无删除，自定义删除只留在独立详情页（v0.17 AC-4）', () => {
   const card = readFileSync(fileURLToPath(new URL('../src/client/card.jsx', import.meta.url)), 'utf8')
-  const table = readFileSync(fileURLToPath(new URL('../src/client/views/table.jsx', import.meta.url)), 'utf8')
-  assert.equal(/dsh-rg-remove/.test(table), false, '绑定行不得再嵌套列表级删除按钮')
-  assert.ok(/row\.isCustom \? \(/.test(card), '编辑器删除必须由 row.isCustom 守卫')
-  assert.ok(card.includes('dsh-rg-removeEditor'), '自定义角色编辑器删除入口必须存在')
+  const cards = readFileSync(fileURLToPath(new URL('../src/client/views/cards.jsx', import.meta.url)), 'utf8')
+  assert.equal(/dsh-rg-remove/.test(cards), false, '角色卡片不得嵌套列表级删除按钮')
+  assert.ok(/detailRow\.isCustom \? \(/.test(card), '详情删除必须由 detailRow.isCustom 守卫')
+  assert.ok(card.includes('dsh-rg-removeEditor'), '自定义角色详情删除入口必须存在')
+  assert.equal(existsSync(fileURLToPath(new URL('../src/client/views/table.jsx', import.meta.url))), false,
+    '行内表格组件必须删除')
 })
 
 ok('client-card: card.jsx 全文无硬编码 CJK——所有文案走 t()（v0.3/AC-28）', () => {
@@ -5496,17 +5496,20 @@ ok('client-card: card.jsx 全文无硬编码 CJK——所有文案走 t()（v0.3
   assert.equal(hits, null, `card.jsx 不得出现 CJK 字符（命中 ${hits?.length} 处，如 ${hits?.slice(0, 5)?.join('')}）——文案一律走 t()`)
 })
 
-ok('client-card: 单列绑定表只留宿主滚动，sticky savebar 条件渲染（v0.16 AC-2/3/6）', () => {
+ok('client-card: 卡片墙只留宿主滚动，savebar 贴底 sticky 且条件渲染（v0.17 AC-1/3/6）', () => {
   const card = readFileSync(fileURLToPath(new URL('../src/client/card.jsx', import.meta.url)), 'utf8')
   const styles = readFileSync(fileURLToPath(new URL('../src/client/styles.js', import.meta.url)), 'utf8')
   assert.ok(!/\.dsh-rg-card\{[^}]*border/.test(styles), 'dsh-rg-card 不得再有外框')
   assert.ok(!/\.dsh-rg-card\{[^}]*padding/.test(styles), 'dsh-rg-card 不得再留外框内边距')
   assert.ok(/\.dsh-rg-card\{[^}]*display:flex[^}]*flex-direction:column/.test(styles), '根容器必须是 flex 列')
-  assert.ok(!/\.dsh-rg-card\{[^}]*height:100%/.test(styles), '卡片根不得再撑满高度并形成内滚动')
+  assert.ok(!/\.dsh-rg-card\{[^}]*[;{]height:100%/.test(styles), '卡片根不得用定高形成内滚动（min-height 铺满允许）')
+  assert.ok(/\.dsh-rg-card\{[^}]*min-height:100%/.test(styles), '卡片根必须至少铺满设置页内容高度，保存条才能贴底')
   assert.equal(/overflow-y:auto/.test(styles), false, '卡内不得保留任何纵向滚动容器')
   assert.equal(/routeSummary\{display:none\}/.test(styles), false, '任何断点都不得隐藏绑定摘要')
   assert.equal(/minmax\(220px,264px\)/.test(styles), false, '旧双栏网格必须删除')
-  assert.ok(/\.dsh-rg-savebar\{[^}]*position:sticky[^}]*bottom:0/.test(styles), '保存条必须 sticky 贴底')
+  assert.ok(/\.dsh-rg-savebar\{[^}]*position:sticky[^}]*bottom:16px/.test(styles),
+    '保存条必须 sticky 贴底（absolute 会钉在卡片末端，短页面时悬空）')
+  assert.equal(/dsh-rg-saveScrim|dsh-rg-saveSpace/.test(styles), false, '不再用 scrim/占位块伪装悬浮条')
   assert.ok(/showSavebar \? \([\s\S]*?<footer className="dsh-rg-savebar" data-savebar="true">[\s\S]*?\) : null/.test(card),
     '保存条必须整体条件渲染，干净态不能留下常驻文案')
 })
@@ -5587,7 +5590,7 @@ await okAsync('client-bundle: 真实产物的头部渲染出「角色配置 v<�
   assert.ok(captured, 'window.__ModuleLoader__.load 未被调用')
   // 最小 jsx-runtime 桩：把 JSX 调用变成可遍历的 { type, props } 树。
   const jsx = (type, props) => ({ type, props: props ?? {} })
-  // react 桩：NavGlyph 用 createElement；v0.16 页壳用 useState 管理默认收起/行内展开。
+  // react 桩：NavGlyph 用 createElement；v0.17 页壳用 useState 管理列表/详情导航。
   const stubRequire = (name) => name === 'react/jsx-runtime'
     ? { jsx, jsxs: jsx, Fragment: 'Fragment' }
     : name === 'react'
@@ -5702,6 +5705,8 @@ await okAsync('client-bundle: 真实产物的头部渲染出「角色配置 v<�
   // 未接管：可见文案只有一行状态 + 空态引导；长层级说明必须在默认收起的 <details> 里。
   assert.ok(nodes.some((node) => collectTexts(node).join('').includes(zh.statusOfficial)), '未接管（官方推荐态）必须渲染一行状态')
   assert.ok(nodes.some((node) => textOf(node) === zh.emptyNotTakeover), '空表必须渲染未接管空态引导')
+  assert.ok(nodes.some((node) => textOf(node) === zh.cardsEmptyHint), '空卡片墙必须渲染补充引导')
+  assert.ok(nodes.some((node) => node.type === 'button' && collectTexts(node).includes(zh.addRole)), '空卡片墙必须保留新增按钮')
   const layer = nodes.find((node) => node.type === 'details' && node.props?.className === 'dsh-rg-layer')
   assert.ok(layer, '层级说明必须是 <details> 折叠块')
   assert.equal(layer.props.open, undefined, '层级说明默认必须收起（不得默认展开长文）')
@@ -5797,6 +5802,7 @@ function renderRoleCard(projection, dict = renderZh) {
   const walk = (node, parent = null) => {
     if (node === null || typeof node !== 'object') return
     if (Array.isArray(node)) { for (const child of node) walk(child, parent); return }
+    if (node.type === 'Fragment') { walk(node.props?.children, parent); return }
     if (typeof node.type === 'function') { walk(node.type(node.props), parent); return }
     nodes.push(node)
     parents.set(node, parent)
@@ -5820,22 +5826,26 @@ function makeRenderProjection() {
   }
 }
 
-// IA §10.3 / v0.16：controller 虽默认选中 analyst，但卡片默认收起且 DOM 没有编辑控件。
-// 所有保留的 analyst-* 探针先实际点击目标行展开，再继续原来的字段/事件断言；setup 的
-// selectRole 调用随后清零，避免混入该用例真正要验证的 edit/remove 事件序列。
+// v0.17：controller 虽默认选中 analyst，但默认页始终是卡片墙。所有保留的字段探针
+// 先回到列表、点击目标卡片、再渲染并确认独立详情；setup 的 selectRole 调用随后清零。
 function renderExpandedRoleCard(projection, dict = renderZh, toolName = projection.selectedToolName) {
   let rendered = renderRoleCard(projection, dict)
-  const trigger = rendered.nodes.find((node) => node.props?.['data-role-row'] === toolName)
-  assert.ok(trigger, `展开前置：找不到 ${toolName} 绑定行`)
+  const back = rendered.nodes.find((node) => node.props?.['data-back-to-list'])
+  if (back) {
+    back.props.onClick()
+    rendered = renderRoleCard(projection, dict)
+  }
+  const trigger = rendered.nodes.find((node) => node.props?.['data-role-card'] === toolName)
+  assert.ok(trigger, `详情前置：找不到 ${toolName} 角色卡片`)
   trigger.props.onClick()
   rendered = renderRoleCard(projection, dict)
   rendered.calls.length = 0
-  assert.ok(rendered.nodes.some((node) => node.props?.id === `dsh-rg-editor-${toolName}`),
-    `${toolName} 行点击后必须原地展开编辑器`)
+  assert.ok(rendered.nodes.some((node) => node.props?.['data-role-detail'] === toolName),
+    `${toolName} 卡片点击后必须进入独立详情页`)
   return rendered
 }
 
-ok('v0.15/T3: 先展开 analyst，再验 teamCompatible boolean 与高级短/长帮助（v0.16 IA §10.3）', () => {
+ok('v0.15/T3: 进入 analyst 详情，再验 teamCompatible boolean 与高级短/长帮助（v0.16 IA §10.3）', () => {
   const projection = makeRenderProjection()
   projection.selectedRow.teamCompatible = true
   let rendered = renderExpandedRoleCard(projection)
@@ -5885,22 +5895,27 @@ ok('v0.15/T3: 先展开 analyst，再验 teamCompatible boolean 与高级短/长
   }
 })
 
-ok('v0.16/T4-1: 默认 7 行只读绑定表，每行所属组可读 provider+model，coder 点击只 select', () => {
+ok('v0.17/T4-1: 默认 7 张卡片、3 个 provider 组，每卡有 model；点击只 select 并导航', () => {
   const projection = makeRenderProjection()
   const rendered = renderRoleCard(projection)
   const { nodes, calls, parents } = rendered
-  const selectors = nodes.filter((node) => node.props?.['data-role-row'])
+  const selectors = nodes.filter((node) => node.props?.['data-role-card'])
   assert.equal(selectors.length, BUILTIN_COUNT)
-  // v0.16 按 provider 分组：qwen 三角色的连续行先于 kimi/deepseek，组内仍守内置顺序。
   assert.deepEqual(selectors.map((node) => node.props['data-tool-name']),
     ['analyst', 'reviewer', 'vision', 'planner', 'coder', 'scout', 'fallback'])
-  assert.equal(selectors.every((node) => node.props['aria-expanded'] === false), true, '默认所有行都必须收起')
+  const providerSections = nodes.filter((node) => node.props?.['data-provider-group'] !== undefined)
+  assert.equal(providerSections.length, 3, '默认卡片墙必须恰好三个 provider 组')
+  assert.deepEqual(providerSections.map((node) => node.props['data-provider-tone']), ['qwen', 'kimi', 'deepseek'],
+    'qwen/kimi/deepseek 必须映射到各自色组')
+  assert.equal(nodes.some((node) => node.props?.['data-role-detail']), false, '默认视图不得进入详情')
   assert.equal(nodes.filter((node) => ['input', 'select', 'textarea'].includes(node.type)).length, 0,
     '默认视图不得渲染编辑控件')
   assert.equal(nodes.filter((node) => node.props?.['data-savebar']).length, 0, '干净态不得渲染保存条')
   for (const selector of selectors) {
     const row = projection.rows.find((candidate) => candidate.toolName === selector.props['data-tool-name'])
-    assert.ok(collectRenderedText(selector).includes(row.model), `${row.toolName} 行必须渲染 model`)
+    assert.ok(collectRenderedText(selector).includes(row.model), `${row.toolName} 卡片必须渲染 model`)
+    assert.ok(selector.props['aria-label'].includes(row.toolName) && selector.props['aria-label'].includes(row.model),
+      '卡片可访问名必须包含角色与模型')
     let group = parents.get(selector)
     while (group && group.props?.['data-provider-group'] === undefined) group = parents.get(group)
     assert.ok(group, `${row.toolName} 必须属于 provider 分组`)
@@ -5911,30 +5926,48 @@ ok('v0.16/T4-1: 默认 7 行只读绑定表，每行所属组可读 provider+mod
   const coder = selectors.find((node) => node.props['data-tool-name'] === 'coder')
   coder.props.onClick()
   assert.deepEqual(calls, [['selectRole', 'coder']])
+
+  const unknownProjection = makeRenderProjection()
+  unknownProjection.rows.push({ toolName: 'custom_unknown', provider: 'ghost', model: 'm', summary: '', persona: '',
+    reasoningEffort: '', isCustom: true, modified: true, invalidFields: [], fallbackModels: [] })
+  const unknown = renderRoleCard(unknownProjection)
+  const unknownGroup = unknown.nodes.find((node) => node.props?.['data-provider-group'] === 'ghost')
+  assert.equal(unknownGroup.props['data-provider-tone'], 'neutral', '未知 provider 必须使用中性灰色组')
 })
 
-ok('v0.16/T4-2: 先展开 analyst，单编辑器/aria/高级默认收起，coder modified 仍留行内', () => {
+ok('v0.17/T4-2: 点 analyst 卡片进入单详情，标题/路线/aria/高级默认收起', () => {
   const projection = makeRenderProjection()
   projection.rows.find((row) => row.toolName === 'coder').modified = true
-  const { nodes } = renderExpandedRoleCard(projection)
-  const analystRow = nodes.find((node) => node.props?.['data-role-row'] === 'analyst')
-  assert.equal(analystRow.props['aria-expanded'], true)
-  const editor = nodes.find((node) => node.props.id === analystRow.props['aria-controls'])
-  assert.ok(editor, 'aria-controls 必须指向真实编辑器')
+  const rendered = renderExpandedRoleCard(projection)
+  const { nodes } = rendered
+  const detail = nodes.find((node) => node.props?.['data-role-detail'] === 'analyst')
+  assert.ok(detail, 'analyst 独立详情必须存在')
+  const editor = nodes.find((node) => node.props.id === 'dsh-rg-editor-analyst')
+  assert.ok(editor, '详情表单必须保留原 editor id')
   assert.equal(editor.props.role, 'group')
   assert.ok(nodes.some((node) => node.props.id === editor.props['aria-labelledby']))
+  assert.ok(nodes.some((node) => node.props.className === 'dsh-rg-detailName'
+    && collectRenderedText(node).includes('analyst')))
+  assert.ok(nodes.some((node) => node.props.className === 'dsh-rg-detailRoute'
+    && collectRenderedText(node).includes(routeText(projection.selectedRow))))
   assert.equal(nodes.find((node) => node.props.id === 'dsh-rg-analyst-summary').props.value, projection.selectedRow.summary)
   const advanced = nodes.find((node) => node.type === 'details' && node.props?.['data-advanced'] === 'analyst')
-  assert.ok(advanced, '展开编辑器必须有高级 details')
+  assert.ok(advanced, '详情必须有高级 details')
   assert.equal(advanced.props.open ?? false, false, '高级 details 默认 open=false')
-  const coder = nodes.find((node) => node.props?.['data-role-row'] === 'coder')
-  assert.ok(collectRenderedText(coder).includes(renderZh.modified))
+  assert.equal(nodes.some((node) => node.props?.['data-role-card']), false, '详情页不得同时渲染卡片墙')
   assert.equal(nodes.some((node) => node.props.id === 'dsh-rg-coder-summary'), false)
+  detail && nodes.find((node) => node.props?.['data-back-to-list']).props.onClick()
+  const list = renderRoleCard(projection)
+  const coder = list.nodes.find((node) => node.props?.['data-role-card'] === 'coder')
+  assert.ok(collectRenderedText(coder).includes(renderZh.modified), '返回列表后 modified 例外标签仍在卡片上')
 })
 
-ok('v0.16/T4-3: 内置行无删除；自定义行先展开，仅当前编辑器有删除且无按钮嵌套', () => {
+ok('v0.17/T4-3: 内置详情无删除；自定义详情只有一个删除，点击后回列表', () => {
   let rendered = renderRoleCard(makeRenderProjection())
   assert.equal(rendered.nodes.filter((node) => node.props.className?.includes('dsh-rg-remove')).length, 0)
+  rendered = renderExpandedRoleCard(makeRenderProjection(), renderZh, 'analyst')
+  assert.equal(rendered.nodes.filter((node) => node.props.className?.includes('dsh-rg-remove')).length, 0,
+    '内置角色详情不得渲染删除按钮')
   const projection = makeRenderProjection()
   const customs = [
     { toolName: 'custom_one', provider: 'p1', model: 'm1', summary: 'one', persona: '', reasoningEffort: '', isCustom: true, modified: true, invalidFields: [], fallbackModels: [] },
@@ -5943,7 +5976,6 @@ ok('v0.16/T4-3: 内置行无删除；自定义行先展开，仅当前编辑器�
   projection.rows.push(...customs)
   projection.selectedToolName = 'custom_one'
   projection.selectedRow = customs[0]
-  // IA §10.3：列表级删除入口已删除，保留并加强为内置/未展开自定义均无删除，展开后才有一个。
   rendered = renderRoleCard(projection)
   assert.equal(rendered.nodes.filter((node) => node.props.className?.includes('dsh-rg-remove')).length, 0)
   rendered = renderExpandedRoleCard(projection, renderZh, 'custom_one')
@@ -5958,9 +5990,12 @@ ok('v0.16/T4-3: 内置行无删除；自定义行先展开，仅当前编辑器�
   }
   rendered.nodes.find((node) => node.props.className?.includes('dsh-rg-removeEditor')).props.onClick()
   assert.deepEqual(rendered.calls, [['removeRole', 'custom_one']])
+  rendered = renderRoleCard(projection)
+  assert.ok(rendered.nodes.some((node) => node.props?.['data-role-card']), '删除自定义角色后必须回卡片列表')
+  assert.equal(rendered.nodes.some((node) => node.props?.['data-role-detail']), false)
 })
 
-ok('v0.16/T4-4: 先展开 analyst，高级备用链 ul 原序只读，空数组/缺字段均有说明', () => {
+ok('v0.17/T4-4: 进入 analyst 详情，高级备用链 ul 原序只读，空数组/缺字段均有说明', () => {
   const projection = makeRenderProjection()
   let rendered = renderExpandedRoleCard(projection)
   let list = rendered.nodes.find((node) => node.type === 'ul' && node.props.className === 'dsh-rg-fallbackList')
@@ -5981,18 +6016,20 @@ ok('v0.16/T4-4: 先展开 analyst，高级备用链 ul 原序只读，空数组/
     projection.rows.push(custom)
     projection.selectedToolName = custom.toolName
     projection.selectedRow = custom
-    rendered = renderRoleCard(projection)
+    rendered = renderExpandedRoleCard(projection, renderZh, custom.toolName)
     assert.ok(renderedTextOf({ props: { children: rendered.nodes } }).includes(renderZh.noFallback))
     assert.equal(rendered.nodes.some((node) => node.type === 'ul' && node.props.className === 'dsh-rg-fallbackList'), false)
     projection.rows.pop()
   }
 })
 
-ok('v0.16/T4-5: 先展开 analyst，配置来源/角色来源/modified 三类文案仍独立', () => {
+ok('v0.17/T4-5: 配置来源留在列表，角色来源/modified 留在详情，三类文案仍独立', () => {
+  assert.ok(renderedTextOf(renderRoleCard(makeRenderProjection()).tree).includes(renderZh.statusOfficial))
   const projection = makeRenderProjection()
   projection.selectedRow.modified = true
   let rendered = renderExpandedRoleCard(projection)
-  assert.ok(renderedTextOf({ props: { children: rendered.nodes } }).includes(renderZh.statusOfficial))
+  assert.equal(rendered.nodes.some((node) => node.props.className === 'dsh-rg-summaryLine'), false,
+    '详情页不显示统计条与配置来源')
   assert.ok(renderedTextOf({ props: { children: rendered.nodes } }).includes(renderZh.roleBuiltin))
   assert.ok(renderedTextOf({ props: { children: rendered.nodes } }).includes(renderZh.modifiedBadge))
   const custom = { toolName: 'custom_source', provider: 'p', model: 'm', summary: '', persona: '', reasoningEffort: '', isCustom: true, modified: false, invalidFields: [] }
@@ -6001,8 +6038,10 @@ ok('v0.16/T4-5: 先展开 analyst，配置来源/角色来源/modified 三类文
   projection.selectedRow = custom
   projection.mode = 'custom'
   projection.takeover = true
+  rendered.nodes.find((node) => node.props?.['data-back-to-list']).props.onClick()
   rendered = renderRoleCard(projection)
   assert.ok(renderedTextOf({ props: { children: rendered.nodes } }).includes(renderZh.statusCustom))
+  rendered = renderExpandedRoleCard(projection, renderZh, 'custom_source')
   assert.ok(renderedTextOf({ props: { children: rendered.nodes } }).includes(renderZh.roleCustom))
 })
 
@@ -6030,7 +6069,7 @@ ok('role-settings-ui-0.13.0/T4-6: saving/success/validation/write/conflict 保�
   }
 })
 
-ok('v0.16/T4-7: 先展开 custom_fields，label/help/error id 与 invalid aria 全关联', () => {
+ok('v0.17/T4-7: 进入 custom_fields 详情，label/help/error id 与 invalid aria 全关联', () => {
   const projection = makeRenderProjection()
   const custom = { toolName: 'custom_fields', provider: '', model: '', summary: '', persona: '', reasoningEffort: 'bogus', isCustom: true, modified: true, invalidFields: ['toolName', 'provider', 'model', 'reasoningEffort'], fallbackModels: [] }
   projection.rows.push(custom)
@@ -6054,7 +6093,7 @@ ok('v0.16/T4-7: 先展开 custom_fields，label/help/error id 与 invalid aria �
   assert.ok(renderedTextOf({ props: { children: nodes } }).includes(renderZh.fieldProviderError))
 })
 
-ok('v0.16/T4-8: 先展开 analyst，内置名只读静态行；autoFocus 仅新自定义工具名', () => {
+ok('v0.17/T4-8: 进入 analyst 详情，内置名只读静态行；autoFocus 仅新自定义工具名', () => {
   const projection = makeRenderProjection()
   let { nodes } = renderExpandedRoleCard(projection)
   assert.equal(nodes.some((node) => node.props.id === 'dsh-rg-analyst-toolName'), false,
@@ -6068,14 +6107,14 @@ ok('v0.16/T4-8: 先展开 analyst，内置名只读静态行；autoFocus 仅新�
   projection.selectedToolName = 'role_1'
   projection.selectedRow = custom
   projection.focusToolName = 'role_1'
-  ;({ nodes } = renderRoleCard(projection))
+  ;({ nodes } = renderExpandedRoleCard(projection, renderZh, 'role_1'))
   const input = nodes.find((node) => node.props.id === 'dsh-rg-role_1-toolName')
   assert.equal(input.props.autoFocus, true)
   assert.notEqual(input.props.readOnly, true)
   assert.equal(nodes.filter((node) => node.props.autoFocus === true).length, 1)
 })
 
-ok('v0.16/T4-9: 先展开 analyst，旧模型保留；零 efforts 控件为 0 且 help 区分不可用/无档位', () => {
+ok('v0.17/T4-9: 进入 analyst 详情，旧模型保留；零 efforts 控件为 0 且 help 区分不可用/无档位', () => {
   const projection = makeRenderProjection()
   projection.catalog = { status: 'ready', partial: false, groups: [{ id: 'qwen-token-plan-cn', name: 'Legacy Qwen', models: [{ id: 'qwen4-max', name: 'Legacy max', available: false }] }] }
   let { nodes } = renderExpandedRoleCard(projection)
@@ -6100,7 +6139,7 @@ ok('v0.16/T4-9: 先展开 analyst，旧模型保留；零 efforts 控件为 0 �
     renderZh.reasoningEffortDefault)
 })
 
-ok('v0.16/T4-10: 先展开 analyst，sticky savebar 在根流内；460/430 窄屏不隐藏绑定', () => {
+ok('v0.17/T4-10: analyst 详情与悬浮 savebar 同根；460 单列、430 保存按钮两列', () => {
   const projection = { ...makeRenderProjection(), dirty: true, hasDrafts: true, dirtyRoleCount: 1, saveFeedback: 'dirty' }
   const { nodes, parents } = renderExpandedRoleCard(projection)
   const footer = nodes.find((node) => node.props.className === 'dsh-rg-savebar')
@@ -6116,14 +6155,14 @@ ok('v0.16/T4-10: 先展开 analyst，sticky savebar 在根流内；460/430 窄�
   for (const [sourceName, css] of [['styles.js', styles], ['lib/client.js', bundle]]) {
     assert.ok(/\.dsh-rg-field textarea\{[^}]*resize:vertical;scrollbar-gutter:stable/.test(css),
       `${sourceName}: textarea 必须保留纵向 resize 和滚动条 gutter`)
-    assert.ok(/textarea\.dsh-rg-summaryInput\{field-sizing:content;min-height:64px;max-height:220px/.test(css),
+    assert.ok(/textarea\.dsh-rg-summaryInput\{field-sizing:content;min-height:88px;max-height:220px/.test(css),
       `${sourceName}: summary content sizing 必须进入产物`)
     assert.ok(/\.dsh-rg-routeFields\{[^}]*grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/.test(css),
       `${sourceName}: 常用提供方/模型使用两列网格`)
     assert.ok(!/\.dsh-rg-routeFields\{[^}]*repeat\(3,/.test(css), `${sourceName}: 不得退回固定三列`)
     assert.ok(/\.dsh-rg-chip\{[^}]*color:var\(--dsw-alias-label-secondary\)/.test(css),
       `${sourceName}: chip 文字必须使用 label-secondary`)
-    assert.ok(/\.dsh-rg-modelText\{[^}]*font-size:12px/.test(css), `${sourceName}: model id 使用 12px mono`)
+    assert.ok(/\.dsh-rg-modelChip\{[^}]*font-size:12px/.test(css), `${sourceName}: model chip 使用 12px mono`)
     assert.ok(/--dsw-focus-ring-color,var\(--dsw-alias-state-business-primary\)/.test(css),
       `${sourceName}: 焦点环必须使用宿主 focus token 与 business 兜底`)
   }
@@ -6135,20 +6174,24 @@ ok('v0.16/T4-10: 先展开 analyst，sticky savebar 在根流内；460/430 窄�
   const narrowStart = styles.indexOf('@container (max-width: 460px)')
   const narrowEnd = styles.indexOf('@container (max-width: 430px)')
   const narrow = styles.slice(narrowStart, narrowEnd)
-  assert.ok(narrow.includes('.dsh-rg-routeFields{grid-template-columns:minmax(0,1fr)}'), '460px 下常用字段改单列')
-  assert.equal(/(?:modelText|fallbackShort|groupProvider|routeSummary)\{[^}]*display:none/.test(styles), false,
+  assert.ok(narrow.includes('.dsh-rg-cardGrid,.dsh-rg-routeFields{grid-template-columns:minmax(0,1fr)}'),
+    '460px 下角色卡片与常用字段都改单列')
+  assert.ok(/@container \(max-width: 430px\)[\s\S]*?\.dsh-rg-actions\{display:grid;grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/.test(styles),
+    '430px 下保存/放弃必须两列')
+  assert.equal(/(?:modelChip|fallbackShort|groupProvider|routeSummary)\{[^}]*display:none/.test(styles), false,
     '任何断点都不得隐藏 provider/model/备用链绑定信息')
   assert.equal(styles.includes('position:fixed'), false)
   assert.equal(/min-width:\s*1600px/.test(styles), false)
 })
 
-ok('v0.16/T4-11: 汇总/状态/高级/动态错误新词条中英完整，英文渲染无 undefined', () => {
+ok('v0.17/T4-11: 汇总/状态/高级/动态错误新词条中英完整，英文渲染无 undefined', () => {
   const keys = ['roleBuiltin', 'roleCustom', 'modifiedBadge', 'selectRole', 'dirtyRoles', 'dirtyRoleOne',
     'providerCount', 'modelCount', 'roleUnit', 'fallbacksShort', 'customRole', 'modified', 'unsavedCount',
     'statusNeedsCorrect', 'statusOutOfCatalog', 'advancedHeading', 'advancedSummary', 'aboutHeading',
     'teamCompatibleShort', 'teamCompatibleWhy', 'builtinNameReadonly', 'fallbackReadonlyTag',
     'restoreOfficialHint', 'unconfiguredGroup', 'noFallback',
-    'sectionIdentity', 'sectionRouting', 'sectionFallback', 'sectionPersona',
+    'sectionIdentity', 'sectionRouting', 'sectionSummary', 'sectionFallback', 'sectionPersona',
+    'backToList', 'roleCardsAria', 'routeLabel', 'cardsEmptyHint', 'deleteRoleHint', 'pageDescription',
     'fallbackReadOnly', 'fallbackEmpty', 'toolNameHelp', 'catalogReadyRoute', 'catalogTextRoute',
     'fieldToolNameError', 'fieldProviderError', 'fieldModelError', 'fieldReasoningEffortError',
     'statusSaving', 'statusSuccess', 'statusClean', 'statusDirty', 'validationFailed', 'writeFailed',
@@ -6166,22 +6209,25 @@ ok('v0.16/T4-11: 汇总/状态/高级/动态错误新词条中英完整，英文
   assert.equal(renderedTextOf({ props: { children: singleEn.nodes } }).includes('1 roles have unsaved changes'), false)
 })
 
-ok('v0.16/T4-12: scope 不可用但有草稿，先展开 analyst 后摘要仍禁用可见；无草稿降级为空提示', () => {
+ok('v0.17/T4-12: scope 不可用但有草稿，进 analyst 详情后摘要仍禁用可见；无草稿降级为空提示', () => {
   const projection = { ...makeRenderProjection(), available: false, hasDrafts: true, dirty: true,
     dirtyRoleCount: 1, saveFeedback: 'dirty' }
   projection.selectedRow.summary = 'offline draft'
-  const { nodes } = renderExpandedRoleCard(projection)
-  assert.ok(nodes.some((node) => node.props.className === 'dsh-rg-bindingTable'))
+  const rendered = renderExpandedRoleCard(projection)
+  const { nodes } = rendered
   const summary = nodes.find((node) => node.props.id === 'dsh-rg-analyst-summary')
   assert.equal(summary.props.value, 'offline draft')
   assert.equal(summary.props.disabled, true)
   assert.equal(renderedTextOf({ props: { children: nodes } }).includes(renderZh.scopeUnavailable), false)
+  nodes.find((node) => node.props?.['data-back-to-list']).props.onClick()
+  const list = renderRoleCard(projection)
+  assert.ok(list.nodes.some((node) => node.props.className === 'dsh-rg-roleCards'), '不可写时返回列表仍可用')
   const empty = renderRoleCard({ ...projection, hasDrafts: false })
-  assert.equal(empty.nodes.some((node) => node.props.className === 'dsh-rg-bindingTable'), false)
+  assert.equal(empty.nodes.some((node) => node.props.className === 'dsh-rg-roleCards'), false)
   assert.ok(renderedTextOf(empty.tree).includes(renderZh.scopeUnavailable))
 })
 
-ok('v0.16/T4-13: 干净态零 savebar；脏态一个 status 计数与放弃/保存，恢复只在 custom 表尾', () => {
+ok('v0.17/T4-13: 列表/详情脏态均有 savebar；放弃后消失，恢复只在 custom 列表表尾', () => {
   const clean = renderRoleCard(makeRenderProjection())
   assert.equal(clean.nodes.filter((node) => node.props?.['data-savebar']).length, 0)
   assert.equal(renderedTextOf(clean.tree).includes(renderZh.statusClean), false, '常驻干净文案必须删除')
@@ -6212,30 +6258,76 @@ ok('v0.16/T4-13: 干净态零 savebar；脏态一个 status 计数与放弃/保�
   let ancestor = dirty.parents.get(restore)
   while (ancestor && ancestor !== savebar) ancestor = dirty.parents.get(ancestor)
   assert.notEqual(ancestor, savebar, '恢复官方推荐不得留在保存条里')
+
+  const detailProjection = { ...makeRenderProjection(), dirty: true, hasDrafts: true, dirtyRoleCount: 1,
+    saveFeedback: 'dirty', mode: 'custom', takeover: true }
+  const detail = renderExpandedRoleCard(detailProjection)
+  assert.ok(detail.nodes.some((node) => node.props?.['data-savebar']), '详情脏态必须渲染保存条')
+  assert.equal(detail.nodes.some((node) => node.type === 'button' && renderedTextOf(node) === renderZh.restoreOfficial), false,
+    '恢复官方推荐只能留在列表页')
+  const discard = detail.nodes.find((node) => node.type === 'button' && renderedTextOf(node) === renderZh.discard)
+  discard.props.onClick()
+  assert.deepEqual(detail.calls, [['discard']])
+  detailProjection.dirty = false
+  detailProjection.hasDrafts = false
+  detailProjection.dirtyRoleCount = 0
+  detailProjection.saveFeedback = 'clean'
+  const cleanDetail = renderRoleCard(detailProjection)
+  assert.equal(cleanDetail.nodes.some((node) => node.props?.['data-savebar']), false, '放弃后详情保存条必须消失')
 })
 
-ok('v0.16/T4-14: 展开期间 provider 草稿不跨组，收起后才按新 provider 重排', () => {
+ok('v0.17/T4-14: 返回列表保留摘要草稿并显示脏态，再进详情值不丢', () => {
   const projection = makeRenderProjection()
   let rendered = renderExpandedRoleCard(projection)
-  const groupOf = (result, toolName) => {
-    let node = result.nodes.find((candidate) => candidate.props?.['data-role-row'] === toolName)
-    while (node && node.props?.['data-provider-group'] === undefined) node = result.parents.get(node)
-    return node
-  }
-  assert.equal(groupOf(rendered, 'analyst').props['data-provider-group'], 'qwen-token-plan-cn')
-  projection.selectedRow.provider = 'draft-provider'
+  rendered.nodes.find((node) => node.props.id === 'dsh-rg-analyst-summary').props.onChange({ target: { value: 'draft summary' } })
+  assert.deepEqual(rendered.calls, [['editRole', 'analyst', 'summary', 'draft summary']])
+  projection.selectedRow.summary = 'draft summary'
+  projection.selectedRow.modified = true
+  projection.dirty = true
+  projection.hasDrafts = true
+  projection.dirtyRoleCount = 1
+  projection.saveFeedback = 'dirty'
   rendered = renderRoleCard(projection)
-  assert.equal(groupOf(rendered, 'analyst').props['data-provider-group'], 'qwen-token-plan-cn',
-    'pin 必须冻结展开行的原分组')
-  assert.ok(rendered.nodes.some((node) => node.props.id === 'dsh-rg-editor-analyst'))
-  rendered.nodes.find((node) => node.props?.['data-role-row'] === 'analyst').props.onClick()
+  rendered.nodes.find((node) => node.props?.['data-back-to-list']).props.onClick()
   rendered = renderRoleCard(projection)
-  assert.equal(groupOf(rendered, 'analyst').props['data-provider-group'], 'draft-provider',
-    '收起清空 pin 后才允许跨组')
-  assert.equal(rendered.nodes.some((node) => node.props.id === 'dsh-rg-editor-analyst'), false)
+  assert.ok(rendered.nodes.some((node) => node.props?.['data-role-card'] === 'analyst'), '返回后必须出现卡片墙')
+  assert.equal(rendered.nodes.some((node) => node.props?.['data-role-detail']), false)
+  assert.ok(rendered.nodes.some((node) => node.props?.['data-savebar']), '返回列表后草稿仍脏，保存条必须出现')
+  rendered = renderExpandedRoleCard(projection, renderZh, 'analyst')
+  assert.equal(rendered.nodes.find((node) => node.props.id === 'dsh-rg-analyst-summary').props.value, 'draft summary')
 })
 
-ok('v0.16/T4-15: efforts>0 时推理 select 恢复，常用控件顺序为 provider/model/effort/summary', () => {
+ok('v0.17/T4-15a: 新增角色后直接进新详情，工具名 autoFocus；详情行丢失回落列表', () => {
+  const projection = makeRenderProjection()
+  let rendered = renderRoleCard(projection)
+  rendered.nodes.find((node) => node.props.className === 'dsh-rg-add').props.onClick()
+  assert.deepEqual(rendered.calls, [['addRole']])
+  const added = { toolName: 'role_1', provider: '', model: '', summary: '', persona: '', reasoningEffort: '',
+    isCustom: true, modified: true, invalidFields: ['provider', 'model'], fallbackModels: [] }
+  projection.rows.push(added)
+  projection.selectedToolName = 'role_1'
+  projection.selectedRow = added
+  projection.focusToolName = 'role_1'
+  projection.dirty = true
+  projection.hasDrafts = true
+  projection.dirtyRoleCount = 1
+  projection.saveFeedback = 'dirty'
+  rendered = renderRoleCard(projection)
+  assert.ok(rendered.nodes.some((node) => node.props?.['data-role-detail'] === 'role_1'), '新增后必须直接进新角色详情')
+  const input = rendered.nodes.find((node) => node.props.id === 'dsh-rg-role_1-toolName')
+  assert.equal(input.props.autoFocus, true)
+  assert.equal(rendered.nodes.filter((node) => node.props.autoFocus === true).length, 1)
+  assert.equal(rendered.nodes.some((node) => node.props?.['data-role-card']), false)
+
+  projection.rows = projection.rows.filter((row) => row.toolName !== 'role_1')
+  projection.selectedToolName = null
+  projection.selectedRow = null
+  rendered = renderRoleCard(projection)
+  assert.equal(rendered.nodes.some((node) => node.props?.['data-role-detail']), false, '详情行丢失必须回落列表')
+  assert.ok(rendered.nodes.some((node) => node.props?.['data-role-card'] === 'analyst'))
+})
+
+ok('v0.17/T4-15: efforts>0 时推理 select 恢复，常用控件顺序为 provider/model/effort/summary', () => {
   const projection = makeRenderProjection()
   projection.catalog = { status: 'ready', partial: false, groups: [{
     id: 'qwen-token-plan-cn', name: 'Qwen', models: [{
@@ -6256,15 +6348,22 @@ ok('v0.16/T4-15: efforts>0 时推理 select 恢复，常用控件顺序为 provi
   ])
 })
 
-ok('v0.16/styles: 字号与圆角严格落在规格白名单，且无隐藏绑定/内滚动规则', () => {
+ok('v0.17/styles: 字号含 18，圆角严格落在 8/12/16/20/999，且无隐藏绑定/内滚动规则', () => {
   const css = readFileSync(fileURLToPath(new URL('../src/client/styles.js', import.meta.url)), 'utf8')
   const fontSizes = [...css.matchAll(/font-size:\s*(\d+)px/g)].map((match) => Number(match[1]))
   assert.ok(fontSizes.length > 0)
-  assert.deepEqual([...new Set(fontSizes)].sort((a, b) => a - b), [11, 12, 14, 16])
+  assert.deepEqual([...new Set(fontSizes)].sort((a, b) => a - b), [11, 12, 14, 16, 18])
   const radii = [...css.matchAll(/border-radius:\s*(\d+px|50%)/g)].map((match) => match[1])
-  const allowedRadii = new Set(['4px', '8px', '12px', '16px', '20px', '999px', '50%'])
+  const allowedRadii = new Set(['8px', '12px', '16px', '20px', '999px'])
   assert.ok(radii.length > 0)
   assert.deepEqual([...new Set(radii.filter((radius) => !allowedRadii.has(radius)))], [])
+  assert.ok(radii.includes('16px') && radii.includes('999px'), '卡片 16 与胶囊 999 必须实际使用')
+  for (const tone of ['qwen', 'kimi', 'deepseek']) {
+    assert.ok(css.includes(`body[data-ds-dark-theme] .dsh-rg-avatar.dsh-rg-provider-${tone}`),
+      `${tone} 暗色头像必须有提亮规则`)
+  }
+  assert.ok(/\.dsh-rg-avatar\{[^}]*background:var\(--dsw-alias-interactive-bg-hover\)/.test(css),
+    '未知 provider 的中性灰必须来自宿主 token')
   assert.equal(/overflow-y\s*:\s*auto/.test(css), false)
   assert.equal(/routeSummary\{display:none\}/.test(css), false)
   assert.equal(/minmax\(220px,264px\)/.test(css), false)

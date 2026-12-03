@@ -1,5 +1,22 @@
 // Small presentational primitives for the settings panel. State and drafts stay in the card/controller.
 
+export function providerTone(provider) {
+  const id = String(provider ?? '').toLowerCase()
+  if (id.startsWith('qwen')) return 'qwen'
+  if (id.startsWith('kimi')) return 'kimi'
+  if (id.startsWith('deepseek')) return 'deepseek'
+  return 'neutral'
+}
+
+export function Avatar({ name, provider, size = 'card' }) {
+  const initial = String(name ?? '').trim().charAt(0).toUpperCase() || '?'
+  return (
+    <span className={`dsh-rg-avatar dsh-rg-avatar-${size} dsh-rg-provider-${providerTone(provider)}`} aria-hidden="true">
+      {initial}
+    </span>
+  )
+}
+
 export function Chip({ children, className = '' }) {
   return <span className={`dsh-rg-chip${className ? ` ${className}` : ''}`}>{children}</span>
 }
@@ -52,7 +69,7 @@ export function GroupHead({ label, count, countUnit, gap = false }) {
   return (
     <div className="dsh-rg-groupHead">
       <span className="dsh-rg-groupProvider">
-        {gap ? <span className="dsh-rg-groupGap" aria-hidden="true" /> : null}
+        <span className={`dsh-rg-providerDot${gap ? ' dsh-rg-groupGap' : ''}`} aria-hidden="true" />
         {label}
       </span>
       <span className="dsh-rg-groupCount">{count} {countUnit}</span>

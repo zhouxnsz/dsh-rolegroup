@@ -1,14 +1,10 @@
-// Pure binding-table projections. Keep this module JSX-free so node tests can import it directly.
+// Pure role-card projections. Keep this module JSX-free so node tests can import it directly.
 
-/**
- * Group rows by their configured provider without changing row order inside a group.
- * The expanded row can be pinned to its original provider so editing the provider does not
- * move it to another React subtree before the editor is closed. Empty providers stay last.
- */
-export function providerGroups(rows, pin = null) {
+/** Group rows by their configured provider; preserve row order and put empty providers last. */
+export function providerGroups(rows) {
   const groups = new Map()
   for (const row of rows ?? []) {
-    const provider = String(pin?.toolName === row.toolName ? pin.provider : row.provider ?? '')
+    const provider = String(row.provider ?? '')
     if (!groups.has(provider)) groups.set(provider, { provider, rows: [] })
     groups.get(provider).rows.push(row)
   }
