@@ -3,6 +3,33 @@
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 版本纪律见 `AGENTS.md`「提交与发布」。
 
+## [0.15.1] — 2026-12-03
+
+### Changed
+
+- 设置页「角色配置」改为按 provider 分组的两列角色卡片墙；点卡片进入独立编辑页，返回列表保留草稿。
+- 保存条在列表与详情共用，贴底显示，只在有未保存修改或保存反馈时出现；新增角色直达详情，放弃未保存的新角色回到列表。
+
+### Added
+
+- 卡片展示 provider 色头像、角色名、模型与备用链数；详情页显示完整主路由、分节表单与默认收起的高级设置。
+- 窄容器（≤460px）卡片墙降为单列；暗色沿用 dsh 主题 token。
+
+### Fixed
+
+- 保存条不再用 absolute 钉在卡片末端（短页面会悬空），改为 sticky 贴底，并用卡片最小高度铺满设置页。
+- 放弃新增角色后回到卡片墙，不再落到上一个内置角色的详情。
+
+### 验证
+
+- `npm test` 228 passed（基线 220）；连续两次 `npm run build:client` 产物一致。
+- 真机 800×800 亮/暗验证：卡片墙、进入详情、返回保留草稿、列表与详情脏态保存条、新增→详情、放弃→列表；README 截图同步。
+- UNVERIFIED：其它 DSH 版本、460px 以下真机截图。
+
+Cards are grouped by provider on the settings page; clicking one opens a standalone editor and returning keeps drafts. The save bar is shared by both views, sticks to the bottom, and appears only with unsaved changes. Adding a role opens its editor, discarding it returns to the list, and the panel no longer anchors the save bar to the card bottom.
+
+---
+
 ## [0.15.0] — 2026-12-01
 
 ### Added

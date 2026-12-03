@@ -23,7 +23,7 @@ dsh 的**角色化委派插件**：角色 = 名字 + 绑定模型 + persona；�
 | `lib/command.js` | `/rolegroup` 命令面（doctor / init / work）与短命令 `/rg` |
 | `lib/init.js` | `/rolegroup init`：把当前生效绑定导出成 JSONC 文本（只打印，不落盘） |
 | `lib/startup-scheduler.js` | 剪枝防抖 + 最大等待上限 |
-| `src/client/` | 浏览器侧：`controller.js`（纯逻辑）、`card.jsx`（渲染）、`locales.js`（词典）、`meta.js`（版本/仓库元信息，版本由构建注入）、`settings-nav-icon.js`（设置页导航图标，官方 `settings.section.icon` 槽位）、`index.js`（槽位注册） |
+| `src/client/` | 浏览器侧：`controller.js`（纯逻辑）、`card.jsx`（列表/详情页壳与保存条）、`views/cards.jsx`（provider 分组卡片墙）、`styles.js`（内联样式）、`ui.jsx`（基础件）、`bindings.js`（纯投影）、`locales.js`（词典）、`meta.js`（版本/仓库元信息，版本由构建注入）、`settings-nav-icon.js`（设置页导航图标，官方 `settings.section.icon` 槽位）、`index.js`（槽位注册） |
 | `lib/client.js` | **构建产物**（esbuild 打包 `src/client/`）——**不要手改** |
 | `locale/` | 插件元数据（`en.json` / `zh.json` 的 `meta.title` + `meta.description`）；`exports` 必须放行 `./locale/*.json`、`files` 必须含 `locale`，否则 dsh 的 `readPluginMeta` 解析不到 |
 
