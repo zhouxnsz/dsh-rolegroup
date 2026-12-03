@@ -1,0 +1,61 @@
+// Small presentational primitives for the settings panel. State and drafts stay in the card/controller.
+
+export function Chip({ children, className = '' }) {
+  return <span className={`dsh-rg-chip${className ? ` ${className}` : ''}`}>{children}</span>
+}
+
+export function StatusPill({ children, tone = 'neutral', className = '' }) {
+  return (
+    <span className={`dsh-rg-statusPill dsh-rg-status-${tone}${className ? ` ${className}` : ''}`}>
+      <span className="dsh-rg-statusDot" aria-hidden="true" />
+      <span>{children}</span>
+    </span>
+  )
+}
+
+export function Field({ id, label, field, help, helpId, error, className = '', children }) {
+  return (
+    <div className={`dsh-rg-field${className ? ` ${className}` : ''}`} data-field={field}>
+      <label htmlFor={id}>{label}</label>
+      {children}
+      {help ? <span className="dsh-rg-help" id={helpId}>{help}</span> : null}
+      {error}
+    </div>
+  )
+}
+
+export function SelectField({ id, label, field, help, helpId, error, className = '', children, ...controlProps }) {
+  return (
+    <Field id={id} label={label} field={field} help={help} helpId={helpId} error={error}>
+      <select id={id} className={className} {...controlProps}>{children}</select>
+    </Field>
+  )
+}
+
+export function TextAreaField({ id, label, field, help, helpId, error, className = '', ...controlProps }) {
+  return (
+    <Field id={id} label={label} field={field} help={help} helpId={helpId} error={error}>
+      <textarea id={id} className={className} {...controlProps} />
+    </Field>
+  )
+}
+
+export function LinkButton({ children, className = '', ...buttonProps }) {
+  return (
+    <button type="button" className={`dsh-rg-linkButton${className ? ` ${className}` : ''}`} {...buttonProps}>
+      {children}
+    </button>
+  )
+}
+
+export function GroupHead({ label, count, countUnit, gap = false }) {
+  return (
+    <div className="dsh-rg-groupHead">
+      <span className="dsh-rg-groupProvider">
+        {gap ? <span className="dsh-rg-groupGap" aria-hidden="true" /> : null}
+        {label}
+      </span>
+      <span className="dsh-rg-groupCount">{count} {countUnit}</span>
+    </div>
+  )
+}
