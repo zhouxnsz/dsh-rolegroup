@@ -3,6 +3,33 @@
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 版本纪律见 `AGENTS.md`「提交与发布」。
 
+## [0.15.2] — 2026-12-04
+
+### Fixed
+
+- 设置页导航图标恢复为插件图标：`settings.section.icon` 改为 `slots.inject` 等 shell 声明后再注册，此前直接注册未声明槽会 throw、整个运行期回退成默认齿轮。
+- 已保存自定义角色改名后详情页跟随新名字，不再弹回卡片墙；草稿被丢弃时仍回列表。
+- 卸载撞上在飞注册不再留孤儿 preset（early effect 置 disposed，注册链在 await 后自检回收）；剪枝终验与重组装共用串行锁，终验期间到达的变更只记账、不与 finalize 并发。
+- 「恢复官方推荐」补 revision 栅栏，提示文案明示会丢弃未保存修改；`/rolegroup init` 改为导出面板生效表而非内置表。
+- 零推理档位模型带存量非法 effort 时，档位字段可见可清，不再「保存被拦却无处修改」。
+- 模型目录拉取失败的 provider 视为「未知」而非「未注册」，一键补齐不会误改其绑定。
+- 自定义角色 personaFile 读取失败回退通用 persona（不再变 undefined）；空白串 reasoningEffort 归一为缺省，不再拖到注册期才报错。
+
+### Changed
+
+- 路由下拉改自绘 chevron（关闭原生箭头、固定右侧 12px），两列间距 12→16px，箭头不再贴着相邻列标签。
+- 进/退详情焦点落到可见元素（详情标题/原卡片），新增角色先展开高级区再聚焦工具名；卡片可访问名并入「自定义/已修改/需修正/目录外」状态，卡片容器加 role=group。
+
+### 验证
+
+- `npm test` 241 passed；新增接线锁（真 controller face）、pendingAdd 中间帧、catalog 异常态渲染、save/discard/restore 闭环、M1、fill-failures、空白 effort、词典反向锁，逐条在旧实现上验红。
+- 真机 800×800 亮/暗：导航图标恢复、卡片→详情→返回、改名跟随；`lib/client.js` 已重建。
+- UNVERIFIED：其它 DSH 版本、≤460px 真机、焦点落点的读屏实测。
+
+The nav icon registers through slots.inject so it no longer falls back to a gear; renaming a saved custom role keeps the detail open; teardown reclaims in-flight presets and prune serializes with recompose; restore gains a revision fence and init exports the effective panel table; a zero-effort model with a stale effort value now shows a clearable field; providers that failed to fetch are not auto-rewritten; selects use a custom chevron and navigation moves focus to visible elements.
+
+---
+
 ## [0.15.1] — 2026-12-03
 
 ### Changed

@@ -36,6 +36,18 @@ const ERROR_KEYS = {
   reasoningEffort: 'fieldReasoningEffortError',
 }
 
+// Navigation focus: after entering/leaving the detail, move focus to a visible element instead of
+// letting it land on body. Uses a post-event deferred callback (React has committed by then); no
+// useEffect/useRef, since the node render probes' react stub only provides useState. No document in
+// node -> skip.
+function focusSoon(select) {
+  if (typeof document === 'undefined') return
+  setTimeout(() => {
+    const el = select()
+    if (el && typeof el.focus === 'function') el.focus()
+  }, 0)
+}
+
 export function RolegroupCard(props) {
   const { t } = props
   const state = props.useRolegroupCard((snapshot) => snapshot)
@@ -138,12 +150,15 @@ export function RolegroupCard(props) {
     setDetailName(row.toolName)
     setPendingAdd(false)
     setView('detail')
+    focusSoon(() => document.getElementById(`dsh-rg-editor-${row.toolName}-title`))
   }
 
   const backToList = () => {
+    const from = activeDetailName
     setView('list')
     setDetailName(null)
     setPendingAdd(false)
+    focusSoon(() => document.querySelector(`[data-role-card="${from ?? state.selectedToolName}"]`))
   }
 
   const addRole = () => {
@@ -151,6 +166,15 @@ export function RolegroupCard(props) {
     setDetailName(null)
     setPendingAdd(true)
     setView('detail')
+    // The new custom role's toolName input sits in the collapsed advanced section, so autoFocus
+    // cannot reach it; expand the section first, then focus the input.
+    focusSoon(() => {
+      const input = document.querySelector('.dsh-rg-roleDetail input[id$="-toolName"]')
+      if (input === null) return null
+      const advanced = input.closest('details.dsh-rg-advanced')
+      if (advanced !== null) advanced.open = true
+      return input
+    })
   }
 
   const removeRole = (toolName) => {
@@ -268,6 +292,18 @@ export function RolegroupCard(props) {
                 {...invalidProps(row, 'reasoningEffort', routeHelpId)}
               >{effortOptions}</SelectField>
             ) : !catalogReady || modelInfo === undefined ? (
+              <Field id={`${prefix}-reasoningEffort`} label={t('fieldReasoningEffort')} field="reasoningEffort" error={renderFieldError(row, 'reasoningEffort')}>
+                <input
+                  id={`${prefix}-reasoningEffort`}
+                  className={row.invalidFields.includes('reasoningEffort') ? 'dsh-rg-invalid' : ''}
+                  value={row.reasoningEffort}
+                  disabled={disabled}
+                  placeholder={defaultLabel}
+                  onChange={(event) => props.editRole(row.toolName, 'reasoningEffort', event.target.value)}
+                  {...invalidProps(row, 'reasoningEffort', routeHelpId)}
+                />
+              </Field>
+            ) : row.reasoningEffort !== '' ? (
               <Field id={`${prefix}-reasoningEffort`} label={t('fieldReasoningEffort')} field="reasoningEffort" error={renderFieldError(row, 'reasoningEffort')}>
                 <input
                   id={`${prefix}-reasoningEffort`}
@@ -450,7 +486,7 @@ export function RolegroupCard(props) {
           <div className="dsh-rg-detailHead">
             <Avatar name={detailRow.toolName} provider={detailRow.provider} size="detail" />
             <div className="dsh-rg-detailIdentity">
-              <h2 className="dsh-rg-detailName" id={`dsh-rg-editor-${detailRow.toolName}-title`}>{detailRow.toolName}</h2>
+              <h2 className="dsh-rg-detailName" id={`dsh-rg-editor-${detailRow.toolName}-title`} tabIndex={-1}>{detailRow.toolName}</h2>
               <div className="dsh-rg-detailRoute" aria-label={t('routeLabel')}>{routeText(detailRow)}</div>
             </div>
             <div className="dsh-rg-detailBadges">

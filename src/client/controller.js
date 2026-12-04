@@ -133,6 +133,7 @@ export class RolegroupCardController {
     this.catalogGroups = []        // modelCatalog 原始 groups
     this.catalogDefault = undefined // modelCatalog.default（部署默认路由，用于一键补齐）
     this.catalogPartial = false
+    this.catalogFailures = []      // modelCatalog.failures（拉取失败的 provider，id=provider id）
     this.catalogStatus = 'idle'
     this.lastTakeover = this.scope.getSnapshot().value?.enabled === true
     this.saveGeneration = 0
@@ -318,8 +319,11 @@ export class RolegroupCardController {
   routeGapsOf(rows) {
     if (this.catalogStatus !== 'ready') return []
     const registered = new Set(this.catalogGroups.map((group) => group.id))
+    // 拉取失败的 provider 不在 groups 里，但它是「未知」而非「未注册」——不能据此一键改掉用户的绑定。
+    const failed = new Set(this.catalogFailures.map((failure) => failure.id))
     return rows
-      .filter((row) => typeof row.provider === 'string' && row.provider.trim() !== '' && !registered.has(row.provider))
+      .filter((row) => typeof row.provider === 'string' && row.provider.trim() !== ''
+        && !registered.has(row.provider) && !failed.has(row.provider))
       .map((row) => ({ toolName: row.toolName, provider: row.provider }))
   }
 
@@ -572,7 +576,8 @@ export class RolegroupCardController {
       if (response && response.ok) {
         this.catalogGroups = response.value?.groups ?? []
         this.catalogDefault = response.value?.default
-        this.catalogPartial = (response.value?.failures ?? []).length > 0
+        this.catalogFailures = response.value?.failures ?? []
+        this.catalogPartial = this.catalogFailures.length > 0
         this.catalogStatus = 'ready'
       } else {
         this.catalogStatus = 'error'

@@ -5207,7 +5207,7 @@ await okAsync('docs: MODELS 表 = 内置默认（单一事实源）+ 中英一�
       assert.equal(doc.md.includes(banned), false, `${file} 面向用户，不得出现内部实现细节「${banned}」`)
     }
   }
-  // AC-6：README 里的角色数/测试数必须跟着代码走；版本徽章与 release 0.15.1 一致。
+  // AC-6：README 里的角色数/测试数必须跟着代码走；版本徽章与 release 0.15.2 一致。
   const zhReadme = readFileSync(join(root, 'README.md'), 'utf8')
   assert.ok(zhReadme.includes(`${BUILTIN_COUNT} 个在册角色`), `README 的 doctor 示例必须写 ${BUILTIN_COUNT} 个在册角色`)
   assert.ok(!/8 个(在册角色|「角色)/.test(zhReadme), 'README 不得残留「8 个角色」的旧数字')
@@ -5219,10 +5219,10 @@ await okAsync('docs: MODELS 表 = 内置默认（单一事实源）+ 中英一�
     assert.ok(md.includes('alt="7 roles"'), `${file} 的 roles badge alt 必须是 7`)
     assert.equal(md.includes('badge/roles-8-0f766e'), false, `${file} 不得保留 8 人 badge`)
     assert.equal(md.includes('alt="8 roles"'), false, `${file} 不得保留 8 人 badge alt`)
-    assert.ok(md.includes('badge/version-0.15.1-4D6BFE'), `${file} 的版本徽章必须随 release 更新`)
+    assert.ok(md.includes('badge/version-0.15.2-4D6BFE'), `${file} 的版本徽章必须随 release 更新`)
   }
-  assert.ok(zhReadme.includes('本文描述 **0.15.1**'), '中文顶部版本必须随 release 更新')
-  assert.ok(enReadme.includes('This README describes **0.15.1**'), '英文顶部版本必须随 release 更新')
+  assert.ok(zhReadme.includes('本文描述 **0.15.2**'), '中文顶部版本必须随 release 更新')
+  assert.ok(enReadme.includes('This README describes **0.15.2**'), '英文顶部版本必须随 release 更新')
   assert.ok(zhReadme.includes('文档回填、报告、spec 维护也走 `coder`'), '中文 README 必须写清文档改道')
   assert.ok(zhReadme.includes('纯文档任务以简报为规格') && zhReadme.includes('目标文件、事实来源与风格要求'),
     '中文 README 必须写清纯文档简报合同')
@@ -5384,7 +5384,7 @@ await okAsync('docs: README 锁 Team/init/备用链用户语义，CHANGELOG 分�
   assert.ok(firstVersion > 0, 'CHANGELOG 必须有版本块')
   const preamble = changelog.slice(0, firstVersion)
   assert.doesNotMatch(preamble, /0\.7\.0|dist-tags|npm[^\n]*latest/i, 'CHANGELOG 顶部不得保留内部里程碑史或动态 npm 注记')
-  assert.ok(changelog.slice(firstVersion).startsWith('## [0.15.1] — 2026-12-03'), '说明后必须直接进入最新 release 发布准备日')
+  assert.ok(changelog.slice(firstVersion).startsWith('## [0.15.2] — 2026-12-04'), '说明后必须直接进入最新 release 发布准备日')
 
   const changelogBlock = (version) => {
     const heading = `## [${version}]`
@@ -5474,6 +5474,26 @@ await okAsync('client-locales: 词典 zh/en parity，card/cards 每个静态 t()
     assert.ok(Object.hasOwn(zh, key), `card.jsx 的 t('${key}') 缺 zh 词条`)
     assert.ok(Object.hasOwn(en, key), `card.jsx 的 t('${key}') 缺 en 词条`)
   }
+})
+
+await okAsync('client-locales: 反向锁——词典不得新增死键（静态未用且不在豁免集即红）', async () => {
+  // 静态正则扫不到动态 t()：t(tag.key)（rowTags）、t(ERROR_KEYS[field])、t(cond ? 'a' : 'b')。
+  // 这些 key 与「被测试当负向断言/parity 清单引用而保留」的 key 一并豁免；豁免之外新增的死键会红。
+  const { zh } = await import(new URL('../src/client/locales.js', import.meta.url))
+  const src = ['src/client/card.jsx', 'src/client/views/cards.jsx', 'src/client/ui.jsx']
+    .map((f) => readFileSync(fileURLToPath(new URL(`../${f}`, import.meta.url)), 'utf8')).join('\n')
+  const used = new Set([...src.matchAll(/(?:^|[^\w.])t\(\s*'([A-Za-z][\w]*)'/g)].map((m) => m[1]))
+  const exempt = new Set([
+    // 动态 t() 使用（rowTags / ERROR_KEYS / 三元选 key）
+    'customRole', 'statusNeedsCorrect', 'statusOutOfCatalog',
+    'catalogReadyRoute', 'catalogTextRoute',
+    'fieldToolNameError', 'fieldProviderError', 'fieldModelError', 'fieldReasoningEffortError',
+    // 测试保留：负向「不得渲染」断言或 zh/en parity 清单引用
+    'dirtyBadge', 'modifiedBadge', 'dirtyRoles', 'advancedSummary',
+    'sectionIdentity', 'sectionPersona', 'fallbackEmpty', 'statusClean', 'statusDirty', 'github', 'layerSummary',
+  ])
+  const dead = Object.keys(zh).filter((key) => !used.has(key) && !exempt.has(key))
+  assert.deepEqual(dead, [], `词典出现死键（静态未用且不在豁免集）：${dead.join(', ')}；请删除或加入豁免并说明理由`)
 })
 
 ok('plugin-meta: 插件市场/插件页的说明来自 locale/{en,zh}.json 的 meta 块，exports/files 必须放行（market-meta/AC-1）', () => {
@@ -5961,6 +5981,176 @@ function renderExpandedRoleCard(projection, dict = renderZh, toolName = projecti
     `${toolName} 卡片点击后必须进入独立详情页`)
   return rendered
 }
+
+// G1 接线锁：用真实 controller.inject() 的 face 喂组件（而非只记录不回写的 stub），
+// 证明「卡片 onClick → props.selectRole → controller 状态」这条接缝真的通电。任何一侧改名即红。
+function renderWiredCard(controller, dict = renderZh) {
+  const face = controller.inject()
+  beginRenderHooks(controller) // 以 controller 为稳定 owner 存 hook，快照对象每次 publish 会换
+  const tree = renderRegistration.component({
+    t: (key) => dict[key], view: 'page',
+    useRolegroupCard: (selector) => selector(face.hooks.rolegroupCard.getSnapshot()),
+    editRole: face.editRole, selectRole: face.selectRole, addRole: face.addRole,
+    removeRole: face.removeRole, save: face.save, discard: face.discard,
+    restoreOfficial: face.restoreOfficial, retryCatalog: face.retryCatalog,
+    fillUnavailableRoutes: face.fillUnavailableRoutes,
+  })
+  const nodes = []
+  const walk = (node) => {
+    if (node === null || typeof node !== 'object') return
+    if (Array.isArray(node)) { for (const child of node) walk(child); return }
+    if (node.type === 'Fragment') { walk(node.props?.children); return }
+    if (typeof node.type === 'function') { walk(node.type(node.props)); return }
+    nodes.push(node)
+    const children = node.props?.children
+    if (Array.isArray(children)) for (const child of children) walk(child)
+    else walk(children)
+  }
+  walk(tree)
+  return { nodes, face }
+}
+
+ok('v0.15.2/G1: 真 face 接线——点卡片真的改 controller 选中并进详情（接缝通电）', () => {
+  const scope = makeFakeScope({ value: SECTION_ALL(), base: SECTION_ALL(), user: undefined })
+  const controller = new RolegroupCardController(scope, IDLE_CTX())
+  let rendered = renderWiredCard(controller)
+  assert.equal(rendered.face.hooks.rolegroupCard.getSnapshot().selectedToolName, 'analyst', '初始选中第一行')
+  const coderCard = rendered.nodes.find((node) => node.props?.['data-role-card'] === 'coder')
+  assert.ok(coderCard, '卡片墙必须渲染 coder 卡片')
+  coderCard.props.onClick()
+  assert.equal(controller.selectedToolName, 'coder', '点卡片必须经 props.selectRole 真的改 controller 选中')
+  rendered = renderWiredCard(controller)
+  assert.ok(rendered.nodes.some((node) => node.props?.['data-role-detail'] === 'coder'), '接线后必须进入 coder 详情')
+  controller.dispose()
+})
+
+ok('v0.15.2/G2: pendingAdd 中间帧——add 后投影未更新不得进详情，更新后才进', () => {
+  const projection = makeRenderProjection()
+  let rendered = renderRoleCard(projection)
+  rendered.nodes.find((node) => node.props.className === 'dsh-rg-add').props.onClick()
+  // addRole 已触发但 projection 尚未带新角色（selectedRow 仍是内置行）→ 不得凭空进详情
+  rendered = renderRoleCard(projection)
+  assert.equal(rendered.nodes.some((node) => node.props?.['data-role-detail']), false, 'pendingAdd 中间帧不得进详情')
+  assert.ok(rendered.nodes.some((node) => node.props?.['data-role-card']), '中间帧仍应是卡片墙')
+  const added = { toolName: 'role_1', provider: '', model: '', summary: '', persona: '', reasoningEffort: '',
+    isCustom: true, modified: true, invalidFields: ['provider', 'model'], fallbackModels: [] }
+  projection.rows.push(added)
+  projection.selectedToolName = 'role_1'
+  projection.selectedRow = added
+  projection.focusToolName = 'role_1'
+  rendered = renderRoleCard(projection)
+  assert.ok(rendered.nodes.some((node) => node.props?.['data-role-detail'] === 'role_1'), '投影带新角色后必须进其详情')
+})
+
+ok('v0.15.2/G3: catalog error / routeGaps / notWritable 的渲染与按钮接线', () => {
+  // catalog error：alert + retry 按钮真的派发 retryCatalog
+  const errProjection = { ...makeRenderProjection(), catalog: { status: 'error', groups: [], partial: false } }
+  let rendered = renderRoleCard(errProjection)
+  const alert = rendered.nodes.find((node) => node.props?.role === 'alert'
+    && collectRenderedText(node).includes(renderZh.catalogError))
+  assert.ok(alert, 'catalog error 必须渲染 role=alert 提示')
+  const retry = rendered.nodes.find((node) => node.type === 'button'
+    && collectRenderedText(node).includes(renderZh.retryCatalog))
+  assert.ok(retry, 'catalog error 必须渲染重试按钮')
+  retry.props.onClick()
+  assert.ok(rendered.calls.some((c) => c[0] === 'retryCatalog'), '重试按钮必须派发 retryCatalog')
+
+  // routeGaps 非空：补齐提示 + fill 按钮真的派发 fillUnavailableRoutes
+  const gapProjection = { ...makeRenderProjection(), routeGaps: [{ toolName: 'analyst', provider: 'ghost' }] }
+  rendered = renderRoleCard(gapProjection)
+  assert.ok(rendered.nodes.some((node) => collectRenderedText(node).includes(renderZh.routeGapNotice)),
+    'routeGaps 非空必须渲染补齐提示')
+  const fill = rendered.nodes.find((node) => node.type === 'button'
+    && collectRenderedText(node).includes(renderZh.fillRoutes))
+  assert.ok(fill, 'routeGaps 非空必须渲染一键补齐按钮')
+  fill.props.onClick()
+  assert.ok(rendered.calls.some((c) => c[0] === 'fillUnavailableRoutes'), '补齐按钮必须派发 fillUnavailableRoutes')
+
+  // notWritable：提示 + save/discard 禁用
+  const roProjection = { ...makeRenderProjection(), writable: false, dirty: true, hasDrafts: true, dirtyRoleCount: 1, saveFeedback: 'dirty' }
+  rendered = renderRoleCard(roProjection)
+  assert.ok(rendered.nodes.some((node) => node.props?.role === 'status'
+    && collectRenderedText(node).includes(renderZh.notWritable)), '不可写必须渲染提示')
+  const saveBtn = rendered.nodes.find((node) => node.type === 'button' && node.props.className === 'dsh-rg-save')
+  assert.ok(saveBtn && saveBtn.props.disabled === true, '不可写时保存必须禁用')
+})
+
+ok('v0.15.2/G4: save/discard/restore 按钮 onClick 真的派发对应动作', () => {
+  const dirtyProjection = { ...makeRenderProjection(), dirty: true, hasDrafts: true, dirtyRoleCount: 1, saveFeedback: 'dirty' }
+  let rendered = renderRoleCard(dirtyProjection)
+  const save = rendered.nodes.find((node) => node.type === 'button' && node.props.className === 'dsh-rg-save')
+  assert.ok(save, '脏态必须渲染保存按钮')
+  save.props.onClick()
+  assert.deepEqual(rendered.calls.filter((c) => c[0] === 'save'), [['save']], '保存按钮必须派发 save')
+  const discard = rendered.nodes.find((node) => node.type === 'button' && collectRenderedText(node).includes(renderZh.discard))
+  assert.ok(discard, '脏态必须渲染放弃按钮')
+  discard.props.onClick()
+  assert.ok(rendered.calls.some((c) => c[0] === 'discard'), '放弃按钮必须派发 discard')
+
+  const customProjection = { ...makeRenderProjection(), mode: 'custom', takeover: true, overrides: 7 }
+  rendered = renderRoleCard(customProjection)
+  const restore = rendered.nodes.find((node) => node.type === 'button' && collectRenderedText(node).includes(renderZh.restoreOfficial))
+  assert.ok(restore, 'custom 列表尾必须渲染恢复官方推荐')
+  restore.props.onClick()
+  assert.ok(rendered.calls.some((c) => c[0] === 'restoreOfficial'), '恢复按钮必须派发 restoreOfficial')
+})
+
+ok('v0.15.2/M1: 零档位模型带存量非法 effort 时，档位字段必须可见可清（不得死锁）', () => {
+  const projection = makeRenderProjection()
+  projection.catalog = { status: 'ready', partial: false, groups: [
+    { id: 'qwen-token-plan-cn', name: 'Qwen', models: [{ id: 'qwen4-max', name: 'Max', available: true, reasoning: { efforts: [] } }] },
+  ] }
+  const analyst = projection.rows.find((row) => row.toolName === 'analyst')
+  analyst.reasoningEffort = 'high'
+  analyst.invalidFields = ['reasoningEffort']
+  const rendered = renderExpandedRoleCard(projection)
+  const field = rendered.nodes.find((node) => node.props?.['data-field'] === 'reasoningEffort')
+  assert.ok(field, 'efforts=[] 但存量 effort 非空时，必须渲染档位字段供用户清空')
+  assert.ok(rendered.nodes.some((node) => node.props?.className === 'dsh-rg-fieldError'
+    && collectRenderedText(node).includes(renderZh.fieldReasoningEffortError)), '必须渲染档位错误文案')
+  // effort 为空时维持不渲染控件
+  analyst.reasoningEffort = ''
+  analyst.invalidFields = []
+  const clean = renderExpandedRoleCard(projection)
+  assert.equal(clean.nodes.filter((node) => node.props?.['data-field'] === 'reasoningEffort').length, 0,
+    'efforts=[] 且 effort 为空时不得渲染档位控件')
+})
+
+await okAsync('v0.15.2/fill-failures: 拉取失败的 provider 不算未注册，不得被一键补齐', async () => {
+  const section = SECTION_ALL()
+  section.roles = section.roles.map((row) => (row.toolName === 'analyst' ? { ...row, provider: 'ghost' } : row))
+  const scope = makeFakeScope({ value: { ...section, enabled: true }, base: SECTION_ALL(), user: undefined })
+  const ctx = makeFakeClientCtx({ ok: true, value: {
+    groups: [
+      { id: 'qwen-token-plan-cn', models: [{ id: 'qwen4-max' }] },
+      { id: 'kimi-coding', models: [{ id: 'k3.1-pro' }] },
+      { id: 'deepseek-official', models: [{ id: 'deepseek-flash' }] },
+    ],
+    default: undefined,
+    failures: [{ id: 'ghost', name: 'Ghost', message: 'fetch failed' }],
+  } })
+  const controller = new RolegroupCardController(scope, ctx)
+  await controller.retryCatalog()
+  const face = controller.inject()
+  const proj = face.hooks.rolegroupCard.getSnapshot()
+  assert.equal(proj.catalog.status, 'ready')
+  assert.deepEqual(proj.routeGaps, [], '拉取失败的 provider 是未知而非未注册，不得计入 gap')
+  controller.fillUnavailableRoutes()
+  const after = face.hooks.rolegroupCard.getSnapshot()
+  assert.equal(after.rows.find((row) => row.toolName === 'analyst').provider, 'ghost',
+    'fill 不得改掉拉取失败 provider 的绑定')
+  controller.dispose()
+})
+
+ok('v0.15.2/host: reasoningEffort 空白串归一为缺省；genericPersona 已导出可作回退', async () => {
+  const { mergeRoles, genericPersona } = await import(new URL('../lib/roles.js', import.meta.url))
+  const merged = mergeRoles({ roles: { analyst: { provider: 'p', model: 'm', reasoningEffort: '   ' } } })
+  const analyst = merged.roles.find((row) => row.toolName === 'analyst')
+  assert.ok(analyst, 'analyst 必须在册')
+  assert.equal(analyst.reasoningEffort, undefined, '空白串 reasoningEffort 必须归一为缺省，不得拖到注册期才炸')
+  assert.equal(typeof genericPersona, 'function', 'genericPersona 必须导出供 personaFile 回退')
+  assert.ok(genericPersona('custom_x').includes('custom_x'), 'genericPersona 必须含角色名')
+})
 
 ok('v0.15/T3: 进入 analyst 详情，再验 teamCompatible boolean 与高级短/长帮助（v0.16 IA §10.3）', () => {
   const projection = makeRenderProjection()
