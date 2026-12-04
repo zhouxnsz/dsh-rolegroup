@@ -526,7 +526,7 @@ export class RolegroupCardController {
       await this.scope.mutate([
         { op: 'set', path: ['enabled'], value: true },
         { op: 'set', path: ['roles'], value: [] },
-      ])
+      ], revision)
     } catch (error) {
       if (generation !== this.saveGeneration || this.disposed) return
       this.saving = false

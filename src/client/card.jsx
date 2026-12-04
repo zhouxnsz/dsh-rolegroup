@@ -53,7 +53,16 @@ export function RolegroupCard(props) {
   // If the draft is discarded the pending role vanishes and selection falls back to a built-in
   // role, so detail resolution must fall back to the list instead of opening that role.
   const pendingRow = pendingAdd && state.selectedRow?.isCustom ? state.selectedRow : null
-  const activeDetailName = pendingAdd ? pendingRow?.toolName : detailName
+  // Renaming a saved custom role changes its toolName in the projection. detailName still holds the
+  // old key, so fall back to the controller's selection instead of dropping the editor.
+  const detailNamePresent = detailName !== null && rows.some((row) => row.toolName === detailName)
+  // Only a custom role can be renamed; if the stored name vanished but selection is still custom,
+  // this is the rename path and the editor should follow the new name. A vanished built-in row means
+  // the draft was discarded, so fall back to the list instead of opening whoever is selected now.
+  const renamedCustom = !detailNamePresent && state.selectedRow?.isCustom === true
+  const activeDetailName = pendingAdd
+    ? pendingRow?.toolName
+    : (detailNamePresent ? detailName : (renamedCustom ? state.selectedRow.toolName : null))
   const detailRow = view === 'detail'
     ? rows.find((row) => row.toolName === activeDetailName) ?? null
     : null

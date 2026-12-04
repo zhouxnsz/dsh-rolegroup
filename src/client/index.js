@@ -37,17 +37,25 @@ export function apply(ctx) {
   // 藏在回调内加载（node 测试不触发该回调）。
   ctx.effect(() => {
     // 测试桩通道：node 环境裸导入 react 必失败（link: 形态），smoke 用例注入 __dshRgStubImport
-    // 让本 effect 走失败分支。两条兜底缺一不可：
-    //   ① catch——防 unhandledRejection 掀翻 node 进程；
-    //   ② .then(register) 而非 await——async effect 的 Promise 若先 reject、cordis 同步期又没
-    //      挂上 disposer，调用方会撞 "disposer is not a function"（2026-11-19 套件实证）。
+    // 让本 effect 走失败分支。兜底：catch 防 unhandledRejection；同步返回 disposer。
     const loadNavGlyph = globalThis.__dshRgStubImport ?? (() => import('./settings-nav-icon.js'))
-    return loadNavGlyph().catch(() => undefined).then((mod) => mod === undefined ? undefined : ctx.slots.register({
+    let cancelled = false
+    let disposeIcon = () => {}
+    loadNavGlyph().then((mod) => {
+      if (cancelled || mod === undefined) return
+      // 必须等 shell 声明 settings.section.icon 后再注册：对未声明槽直接 register 会 throw，
+      // 宿主回收该 effect，图标整个运行期回退成默认齿轮（2026-12-04 实测）。
+      disposeIcon = ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
         name: 'settings.section.icon',
         id: 'rolegroup',
         order: 30,
         label: () => t('title'),
       }, mod.NavGlyph))
+    }).catch(() => undefined)
+    return () => {
+      cancelled = true
+      try { disposeIcon() } catch { /* effect 已被宿主回收 */ }
+    }
   }, 'dsh-rolegroup: settings nav icon')
   // scope 面与旧 settings 作用域同形（getSnapshot/subscribe/mutate/unset），controller 逻辑零改动。
   const controller = new RolegroupCardController(ctx.configForms.get(ROLEGROUP_CLIENT_NS), ctx)

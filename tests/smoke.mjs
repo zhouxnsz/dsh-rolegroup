@@ -955,6 +955,31 @@ ok('init: 显式 teamCompatible:true 随快照导出，false/缺省保持旧形�
     '英文 init 句须说明 true 导出、false/缺省省略')
 })
 
+await okAsync('command: /rolegroup init 导出面板生效表而非内置表（2026-12-04）', async () => {
+  const tmp = await mkdtemp(join(tmpdir(), 'dsh-rg-init-effective-'))
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = tmp
+  try {
+    const defs = []
+    const fakeCommands = { list: () => [], register: (definition) => { defs.push(definition); return () => {} } }
+    const fake = makeComposeCtx()
+    const originalGet = fake.ctx.get
+    fake.ctx.get = (name) => (name === 'commands' ? fakeCommands : originalGet(name))
+    const base = rolesToSection(mergeRoles(undefined).roles)
+    const changed = base.roles.map((role) => (role.toolName === 'analyst' ? { ...role, model: 'qwen3.8-max' } : role))
+    const entry = makeEntryConfig(changed, true)
+    await apply(fake.ctx, entry.config)
+    const rolegroup = defs.find((definition) => definition.name === 'rolegroup')
+    assert.ok(rolegroup, 'apply 后必须注册 /rolegroup 命令')
+    const printed = await rolegroup.handler({ rawInput: 'init' })
+    assert.equal(printed.kind, 'success', printed.text)
+    assert.ok(printed.text.includes('qwen3.8-max'), 'init 必须导出生效覆盖表，而不是内置表')
+  } finally {
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
+  }
+})
+
 await okAsync('command: /rolegroup init 只导出绑定文本、不写任何文件（v0.11/AC-2）', async () => {
   const tmp = await mkdtemp(join(tmpdir(), 'dsh-rg-init-'))
   const prevHome = process.env.DSH_HOME
@@ -2780,6 +2805,52 @@ await okAsync('compose pruned 闸门：终验前表变更只置 pending 不重�
   }
 })
 
+await okAsync('compose pruned 闸门：终验进行中到达的表变更只记账，不与 finalize 并发（2026-12-04）', async () => {
+  const tmp = await mkdtemp(join(tmpdir(), 'dsh-rg-t2-inflight-gate-'))
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = tmp
+  const f = makeFakeTimers()
+  const entry = makeEntryConfig([], false)
+  __setTestOverrides({ debounceMs: 3000, maxWaitMs: 10000, setTimeoutFn: f.setTimeoutFn, clearTimeoutFn: f.clearTimeoutFn, watchDebounceMs: 300 })
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  const modelsByProvider = {
+    'qwen-token-plan-cn': ['qwen4-max', 'qwen3.8-flash'],
+    'kimi-coding': ['k3.1-pro'],
+    'deepseek-official': ['deepseek-flash', 'deepseek-v4-pro'],
+    'deepseek-account': ['deepseek-flash'],
+  }
+  const llm = {
+    listProviders: () => Object.keys(modelsByProvider).map((id) => ({ id })),
+    listModels: async (providerId) => { await gate; return modelsByProvider[providerId] },
+  }
+  try {
+    const fake = makeComposeCtx({ llm })
+    await apply(fake.ctx, entry.config)
+    f.advance(3000) // prune 开始，finalize 的 validateRoutes 卡在 listModels
+    await new Promise((r) => setImmediate(r))
+    const pending = rolesToSection(mergeRoles(undefined).roles).roles
+      .map((r) => (r.toolName === 'coder' ? { ...r, model: 'k3-during-finalize' } : r))
+    entry.setEnabled(true); entry.setRoles(pending)
+    fake.fireVolatile()
+    f.advance(300) // 防抖满 → onTable；终验尚未结束，只许记账
+    await new Promise((r) => setImmediate(r))
+    assert.equal(fake.calls.plugin.length, BUILTIN_COUNT, '终验期间表变更不得触发重组装')
+    assert.equal(fake.calls.disposes.length, 0, '终验期间不得 dispose 任何 fiber')
+    release()
+    await waitForCond(() => fake.calls.plugin.length === BUILTIN_COUNT * 2, '终验后补做的 recompose', 4000)
+    assert.equal(fake.calls.disposes.length, BUILTIN_COUNT)
+    await readReportWhen(tmp, (r) => typeof r.configSource === 'string' && r.configSource.includes('settings'))
+    const report = JSON.parse(readFileSync(reportPathOf(tmp), 'utf8'))
+    assert.equal(report.registered.find((r) => r.toolName === 'coder').model, 'k3-during-finalize',
+      '终验期间的变更必须在终验后补做')
+  } finally {
+    __setTestOverrides(undefined)
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
+  }
+})
+
 await okAsync('volatile: 300ms 防抖 + sameSection 短路——同值连发 0 次、异值连发恰好 1 次尾随（v0.4/AC-9）', async () => {
   const tmp = await mkdtemp(join(tmpdir(), 'dsh-rg-t2-debounce-'))
   const prevHome = process.env.DSH_HOME
@@ -3147,6 +3218,41 @@ await okAsync('v0.6 early effect：apply 开头注册回收 effect，清理时 d
     await Promise.all(disposers.map((fn) => fn()))
     assert.equal(presets.definitions.size, 0, '卸载后不得有孤儿 preset')
     assert.equal(fake.calls.disposes.length, BUILTIN_COUNT, '全部 fiber 都必须 dispose')
+  } finally {
+    __setTestOverrides(undefined)
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
+  }
+})
+
+await okAsync('v0.6 卸载撞在飞注册：ctx.plugin 期间卸载，在飞 preset 必须回收（2026-12-04）', async () => {
+  const tmp = await mkdtemp(join(tmpdir(), 'dsh-rg-v6-inflight-'))
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = tmp
+  __setTestOverrides({ debounceMs: 1, maxWaitMs: 5 })
+  try {
+    const presets = makeFakeAgentPresets()
+    const originalRegister = presets.service.register.bind(presets.service)
+    let release
+    let analystRegisterStarted = false
+    const gate = new Promise((resolve) => { release = resolve })
+    presets.service.register = async (definition) => {
+      if (definition.id === 'rolegroup-analyst') {
+        analystRegisterStarted = true
+        await gate
+      }
+      return originalRegister(definition)
+    }
+    const fake = makeComposeCtx({ agentPresets: presets.service, loader: makeContractLoader() })
+    const applying = apply(fake.ctx, { debounceMs: 1, maxWaitMs: 5 })
+    await waitForCond(() => analystRegisterStarted, 'analyst preset 注册开始', 2000)
+    // 注册尚未返回时卸载：early effect 看不到在飞角色，必须靠 disposed 标志兜住
+    await Promise.all(fake.calls.effectCleanups.filter((fn) => typeof fn === 'function').map((fn) => fn()))
+    release()
+    await applying
+    await new Promise((r) => setImmediate(r))
+    assert.equal(presets.definitions.has('rolegroup-analyst'), false, '在飞 preset 必须在卸载后回收，不得留孤儿')
+    assert.equal(fake.calls.plugin.length, 0, '卸载后不得再注册 fiber')
   } finally {
     __setTestOverrides(undefined)
     if (prevHome === undefined) delete process.env.DSH_HOME
@@ -4131,6 +4237,7 @@ await okAsync('controller: restoreOfficial = 零覆盖接管（只写 enabled=tr
     { op: 'set', path: ['enabled'], value: true },
     { op: 'set', path: ['roles'], value: [] },
   ], '恢复官方推荐 = 零覆盖接管；不得把 7 行模型名抄进配置（否则以后内置默认变了也不跟随）')
+  assert.equal(scope.calls.mutate[0].expectedRevision, 7, '恢复官方推荐必须带起草时的 revision 栅栏')
   const proj = face.hooks.rolegroupCard.getSnapshot()
   assert.equal(proj.mode, 'official', '零覆盖接管后投影必须是 official')
 })
@@ -6337,6 +6444,28 @@ ok('v0.17/T4-15a: 新增角色后直接进新详情，工具名 autoFocus；详�
   assert.ok(rendered.nodes.some((node) => node.props?.['data-role-card'] === 'analyst'))
 })
 
+ok('v0.17/T4-15b: 已保存自定义角色改名后详情页跟随新名字（2026-12-04 修复）', () => {
+  const projection = makeRenderProjection()
+  const custom = {
+    toolName: 'custom_one', provider: 'qwen-token-plan-cn', model: 'qwen4-max', summary: '', persona: '',
+    reasoningEffort: '', isCustom: true, modified: false, invalidFields: [], fallbackModels: [],
+  }
+  projection.rows.push(custom)
+  let rendered = renderRoleCard(projection)
+  rendered.nodes.find((node) => node.props?.['data-role-card'] === 'custom_one').props.onClick()
+  rendered = renderRoleCard(projection)
+  assert.ok(rendered.nodes.some((node) => node.props?.['data-role-detail'] === 'custom_one'), '先进入自定义角色详情')
+
+  // controller.renameRole 会把 rows 与 selectedToolName 一起换键，但 card 的 detailName 仍是旧名。
+  projection.rows = projection.rows.map((row) => row.toolName === 'custom_one' ? { ...row, toolName: 'custom_two' } : row)
+  projection.selectedToolName = 'custom_two'
+  projection.selectedRow = projection.rows.find((row) => row.toolName === 'custom_two')
+  rendered = renderRoleCard(projection)
+  assert.ok(rendered.nodes.some((node) => node.props?.['data-role-detail'] === 'custom_two'),
+    '改名后详情必须跟随新名字，不得弹回列表')
+  assert.equal(rendered.nodes.some((node) => node.props?.['data-role-card']), false, '改名后不应回到卡片墙')
+})
+
 ok('v0.17/T4-15: efforts>0 时推理 select 恢复，常用控件顺序为 provider/model/effort/summary', () => {
   const projection = makeRenderProjection()
   projection.catalog = { status: 'ready', partial: false, groups: [{
@@ -6437,6 +6566,7 @@ await okAsync('client-index 门控时序：未 serve 不注册、serve 后 slots
   assert.ok(/ctx\.effect\(\(\) => \{[\s\S]{0,600}?settings\.section\.icon/.test(idxSrc), 'icon 注册须在独立 ctx.effect 内（同步返回带 catch 的 Promise）')
   assert.ok(idxSrc.includes("import('./settings-nav-icon.js')"), 'icon 组件须经动态 import 取 settings-nav-icon.js')
   assert.ok(idxSrc.includes("name: 'settings.section.icon'"), 'icon 须注册进 settings.section.icon 槽位')
+  assert.ok(idxSrc.includes("ctx.slots.inject('settings.section.icon'"), 'icon 必须等槽位声明后再注册（直接 register 会 throw）')
   assert.ok(/id:\s*'rolegroup'/.test(idxSrc), "icon 的 registration id 必须等于目标 section 的 id")
   // ⑤ ctx.effect 恰 3 次（词典 + 导航图标注册 + whileServed 门控），标签可辨
   assert.equal(calls.effect.length, 3, 'ctx.effect 须被调用恰好 3 次（词典 + 导航图标注册 + whileServed 门控）')
