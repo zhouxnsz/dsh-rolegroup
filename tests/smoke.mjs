@@ -5514,6 +5514,16 @@ ok('client-card: 卡片墙只留宿主滚动，savebar 贴底 sticky 且条件�
     '保存条必须整体条件渲染，干净态不能留下常驻文案')
 })
 
+ok('client-card: 路由下拉自绘 chevron，关闭原生箭头并让两列留出间隙（2026-12-04 位置修正）', () => {
+  const ui = readFileSync(fileURLToPath(new URL('../src/client/ui.jsx', import.meta.url)), 'utf8')
+  const styles = readFileSync(fileURLToPath(new URL('../src/client/styles.js', import.meta.url)), 'utf8')
+  assert.ok(ui.includes('dsh-rg-selectWrap') && ui.includes('dsh-rg-selectChevron'),
+    'SelectField 必须包一层定位容器并渲染自绘 chevron')
+  assert.ok(/\.dsh-rg-selectWrap select\{[^}]*appearance:none/.test(styles), '必须关闭原生下拉箭头')
+  assert.ok(/\.dsh-rg-selectChevron\{[^}]*right:12px/.test(styles), '自绘 chevron 必须固定在右侧 12px')
+  assert.ok(/\.dsh-rg-routeFields\{[^}]*gap:16px/.test(styles), '两列路由字段间距 16px，避免箭头贴着下一列标签')
+})
+
 await okAsync('client-bundle: 重建产物仍满足 wrapper 形状且内联 v0.4 注册痕迹（v0.4/AC-17）', async () => {
   const { execFileSync } = await import('node:child_process')
   const repoRoot = fileURLToPath(new URL('..', import.meta.url))

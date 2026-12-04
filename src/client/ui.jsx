@@ -44,7 +44,12 @@ export function Field({ id, label, field, help, helpId, error, className = '', c
 export function SelectField({ id, label, field, help, helpId, error, className = '', children, ...controlProps }) {
   return (
     <Field id={id} label={label} field={field} help={help} helpId={helpId} error={error}>
-      <select id={id} className={className} {...controlProps}>{children}</select>
+      <span className="dsh-rg-selectWrap">
+        <select id={id} className={className} {...controlProps}>{children}</select>
+        <svg className="dsh-rg-selectChevron" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+          <path d="m3.5 6 4.5 4.5L12.5 6" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </span>
     </Field>
   )
 }
