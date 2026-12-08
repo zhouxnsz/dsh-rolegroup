@@ -1019,7 +1019,7 @@ ok('command: installRolegroupCommands 无 commands 服务时不抛、只 warn（
   assert.doesNotThrow(() => installRolegroupCommands({ logger: { warn: () => {} } }))
 })
 
-ok('command: 注册元数据 name/description/input.hint，无 attachments，注册包在 ctx.effect 内（AC-18）', () => {
+ok('command: 注册元数据 name/description/input.hint，无条件 attachments:true，注册包在 ctx.effect 内（AC-18/AC-8/N1）', () => {
   const defs = []
   let effectUsed = false
   const fakeCommands = {
@@ -1039,11 +1039,11 @@ ok('command: 注册元数据 name/description/input.hint，无 attachments，注
   assert.ok(rg, '必须注册 /rg')
   assert.ok(typeof rolegroup.description === 'string' && rolegroup.description.length > 0 && rolegroup.description.length <= 80, rolegroup.description)
   assert.equal(rolegroup.input?.hint, '[doctor|init|work]')
-  assert.equal(rolegroup.input?.attachments, undefined)
+  assert.equal(rolegroup.input?.attachments, true)
   assert.equal(typeof rolegroup.handler, 'function')
   assert.ok(typeof rg.description === 'string' && rg.description.length > 0 && rg.description.length <= 80, rg.description)
   assert.equal(rg.input?.hint, '<任务描述>')
-  assert.equal(rg.input?.attachments, undefined)
+  assert.equal(rg.input?.attachments, true)
   assert.equal(typeof rg.handler, 'function')
 })
 
@@ -1180,6 +1180,510 @@ ok('command: /rg 纯函数——directive 不点名角色、message 形状、子
   assert.equal(isSubagentSession({ origin: 'subagent' }), true)
   assert.equal(isSubagentSession({ delegationDepth: 1 }), true)
   assert.equal(isSubagentSession({ delegationDepth: 0 }), false)
+})
+
+// --- rg attachments 0.16.0 / T1：纯函数、原块身份与 directive 清单 ---
+const RG_GOAL_NEUTRAL_LINE = '这是 /rg 命令生成的委派指令，不是新的用户请求；不要据此创建或修改 goal，也不要改写会话标题。'
+const RG_ATTACHMENT_DEFAULT_BODY = '用户仅提交附件，未附文字任务；先依据附件内容澄清意图，必要时向用户提问，不要猜测。'
+const RG_IMAGE_HOST_PATH = '/dsh-home/attachments/v1/images/a "quoted" image.png'
+const RG_FILE_HOST_PATH = '/dsh-home/attachments/v1/files/b.txt'
+
+function makeRgAttachmentPureDetails() {
+  const imageRef = Object.freeze({
+    name: 'screen.png',
+    mediaType: 'image/png',
+    width: 1280,
+    height: 720,
+  })
+  const fileRef = Object.freeze({ name: 'requirements.txt', bytes: 2048 })
+  const image = Object.freeze({ type: 'image', attachment: imageRef })
+  const file = Object.freeze({ type: 'file', attachment: fileRef })
+  const details = Object.freeze([
+    Object.freeze({ block: image, displayName: 'screen.png', hostPath: RG_IMAGE_HOST_PATH }),
+    Object.freeze({ block: file, displayName: 'requirements.txt', hostPath: RG_FILE_HOST_PATH }),
+  ])
+  return { imageRef, fileRef, image, file, details }
+}
+
+ok('command: /rg 附件纯函数——AC-1 旧式调用保持原骨架、文本与冻结形状', () => {
+  const legacyDirective = [
+    '[/rg] 用户通过 /rg 提交了下面的任务。请按本机角色公告里在册的角色处理：',
+    '先判断哪些子任务可独立、需要不同模型或专长；为每个子任务写全简报（背景、目标、约束、验收标准、相关文件:行号），再委派给对应角色。',
+    '不要自己从头实现；汇总时说明每个角色返回了什么、哪些未验证。',
+    RG_GOAL_NEUTRAL_LINE,
+    '任务：',
+    '任务 B',
+  ].join('\n')
+  assert.equal(buildRgDirective('任务 B'), legacyDirective)
+
+  let idCalls = 0
+  const msg = createRgUserMessage('任务 C', () => { idCalls += 1; return 'fixed-id' })
+  assert.equal(idCalls, 1)
+  assert.equal(msg.id, 'fixed-id')
+  assert.equal(msg.role, 'user')
+  assert.deepEqual(msg.source, { kind: 'rolegroup', command: 'rg' })
+  assert.equal(msg.content.length, 1)
+  assert.deepEqual(msg.content[0], { type: 'text', text: legacyDirective.replace('任务 B', '任务 C') })
+  assert.ok(Object.isFrozen(msg) && Object.isFrozen(msg.content) && Object.isFrozen(msg.content[0]) && Object.isFrozen(msg.source))
+})
+
+ok('command: /rg 附件纯函数——AC-2/AC-3 原块顺序与引用身份、source 精确值（N2/N3）', () => {
+  const { image, file, imageRef, fileRef, details } = makeRgAttachmentPureDetails()
+  let idCalls = 0
+  const msg = createRgUserMessage('检查附件', () => { idCalls += 1; return 'attachment-id' }, details)
+  assert.deepEqual(msg.content.map((block) => block.type), ['image', 'file', 'text'])
+  assert.equal(msg.content[0], image, 'image 块必须只引用，不得克隆')
+  assert.equal(msg.content[1], file, 'file 块必须只引用，不得克隆')
+  assert.equal(msg.content[0].attachment, imageRef, 'image ref 必须保持身份')
+  assert.equal(msg.content[1].attachment, fileRef, 'file ref 必须保持身份')
+  assert.ok(Object.isFrozen(msg.content[0]) && Object.isFrozen(msg.content[0].attachment))
+  assert.ok(Object.isFrozen(msg.content[1]) && Object.isFrozen(msg.content[1].attachment))
+  assert.ok(Object.isFrozen(msg.content) && Object.isFrozen(msg.content[2]) && Object.isFrozen(msg))
+  assert.equal(msg.role, 'user')
+  assert.equal(msg.source.kind, 'rolegroup')
+  assert.equal(msg.source.command, 'rg')
+  assert.ok(Object.isFrozen(msg.source))
+  assert.equal(idCalls, 1, 'idFactory 仍只调用一次')
+
+  const withoutDetails = createRgUserMessage('无附件', () => 'plain-id')
+  assert.deepEqual(withoutDetails.content.map((block) => block.type), ['text'])
+  assert.equal(withoutDetails.content.length, 1, '无 details 不得创建第二个空 text 块')
+})
+
+ok('command: /rg 附件纯函数——AC-4/AC-33 清单精确格式、位置与 JSON 路径可逆转义', () => {
+  const { details } = makeRgAttachmentPureDetails()
+  const directive = buildRgDirective('检查附件', details)
+  const imageLine = `- image｜显示名："screen.png"｜mediaType："image/png"｜尺寸：1280x720｜宿主路径：${JSON.stringify(RG_IMAGE_HOST_PATH)}`
+  const fileLine = `- file｜显示名："requirements.txt"｜bytes：2048｜宿主路径：${JSON.stringify(RG_FILE_HOST_PATH)}`
+  const lines = directive.split('\n')
+  const detailLines = lines.filter((line) => /^- (?:image|file)｜/u.test(line))
+  assert.deepEqual(detailLines, [imageLine, fileLine])
+  assert.ok(directive.includes('附件清单（按提交顺序）：'))
+  assert.ok(directive.includes('需要读取附件时，把对应宿主路径逐字写进子任务简报；图片委派给具备看图能力的在册角色。'))
+
+  const goalIndex = directive.indexOf(RG_GOAL_NEUTRAL_LINE)
+  const firstDetailIndex = directive.indexOf(imageLine)
+  const taskIndex = directive.indexOf('任务：')
+  assert.ok(goalIndex >= 0 && goalIndex < firstDetailIndex && firstDetailIndex < taskIndex,
+    `清单位置必须为 goal 中性行 < 首清单行 < 任务：${JSON.stringify({ goalIndex, firstDetailIndex, taskIndex })}`)
+  assert.equal(lines.filter((line) => line.includes(RG_IMAGE_HOST_PATH)).length, 0,
+    '含双引号的原路径不得未经 JSON 转义直接进入清单')
+  const serializedPath = detailLines[0].slice(detailLines[0].indexOf('｜宿主路径：') + '｜宿主路径：'.length)
+  assert.equal(JSON.parse(serializedPath), RG_IMAGE_HOST_PATH)
+})
+
+ok('command: /rg 附件纯函数——AC-5 固定文案不点名角色，显示名单行化且 JSON 可逆（N8）', () => {
+  const { image } = makeRgAttachmentPureDetails()
+  const displayName = '  two\r\n"quoted"\\folder\u2028screen.png  '
+  const details = [{ block: image, displayName, hostPath: RG_IMAGE_HOST_PATH }]
+  const directive = buildRgDirective('检查附件', details)
+  assert.ok(directive.includes(RG_GOAL_NEUTRAL_LINE), 'goal 中性行必须逐字保留')
+  for (const name of BUILTIN_ROLE_NAMES) {
+    assert.ok(!directive.includes(`\`${name}\``), `固定文案不得含反引号角色名：${name}`)
+    assert.ok(!directive.includes(name), `固定文案不得含裸角色名：${name}`)
+  }
+
+  const detailLines = directive.split('\n').filter((line) => line.startsWith('- image｜'))
+  assert.equal(detailLines.length, 1, '含换行与 Unicode 行分隔符的显示名最终只能占一行')
+  const prefix = '- image｜显示名：'
+  const suffix = '｜mediaType：'
+  const serializedName = detailLines[0].slice(prefix.length, detailLines[0].indexOf(suffix))
+  const sanitizedName = 'two "quoted"\\folder screen.png'
+  assert.equal(JSON.parse(serializedName), sanitizedName)
+  assert.equal(serializedName, JSON.stringify(sanitizedName), '双引号与反斜杠必须由 JSON.stringify 转义')
+})
+
+ok('command: /rg 附件纯函数——AC-6 仅空任务且有附件时使用完整默认正文', () => {
+  const { details } = makeRgAttachmentPureDetails()
+  const directive = buildRgDirective(' \n ', details)
+  assert.ok(directive.endsWith(`任务：\n${RG_ATTACHMENT_DEFAULT_BODY}`), directive)
+  const message = createRgUserMessage('', () => 'only-attachments', details)
+  assert.ok(message.content.at(-1).text.endsWith(`任务：\n${RG_ATTACHMENT_DEFAULT_BODY}`))
+
+  const emptyWithoutDetails = buildRgDirective('   ')
+  assert.ok(!emptyWithoutDetails.includes(RG_ATTACHMENT_DEFAULT_BODY), '无附件空任务不得由纯函数套用默认正文')
+  assert.ok(!emptyWithoutDetails.includes('附件清单（按提交顺序）：'))
+  assert.ok(emptyWithoutDetails.endsWith('任务：\n'), '无附件空任务仍保留旧输出尾部')
+})
+
+ok('command: /rg 附件纯函数——AC-7 路径不可用降级与只读/共享环境措辞', () => {
+  const { image, file } = makeRgAttachmentPureDetails()
+  const details = [
+    { block: image, displayName: 'screen.png', hostPath: undefined },
+    { block: file, displayName: 'requirements.txt', hostPath: RG_FILE_HOST_PATH },
+  ]
+  const directive = buildRgDirective('检查附件', details)
+  const unavailableLine = '- image｜显示名："screen.png"｜mediaType："image/png"｜尺寸：1280x720｜宿主路径不可用：当前执行环境无法访问可读路径；如需其内容，报告此限制，不要声称已读取。'
+  assert.ok(directive.split('\n').includes(unavailableLine), directive)
+  assert.ok(directive.includes('存储副本只读，修改前先复制到可写位置；仅共享此执行环境的子角色可读取，读不到时报告限制。'))
+  assert.ok(directive.includes(`宿主路径：${JSON.stringify(RG_FILE_HOST_PATH)}`), '单项降级不得影响其它路径')
+})
+
+// --- rg attachments 0.16.0 / T2：注册、cctx 接线、路径降级与分支处理 ---
+const RG_IMAGE_MAPPED_PATH = '/dsh-home/sandbox/images/mapped screen.png'
+const RG_FILE_MAPPED_PATH = '/dsh-home/sandbox/files/mapped.txt'
+const RG_ATTACHMENT_UNAVAILABLE = '宿主路径不可用：当前执行环境无法访问可读路径；如需其内容，报告此限制，不要声称已读取。'
+const RG_UNKNOWN_ATTACHMENT_LINE = `- unknown｜显示名："(未命名)"｜${RG_ATTACHMENT_UNAVAILABLE}`
+const RG_NON_WORK_ATTACHMENT_ERROR = '/rolegroup：该子命令不接受附件；只有 work 可携带图片或文件。'
+
+function makeRgAttachmentCommands({ store, fs } = {}) {
+  const defs = []
+  const commands = {
+    list: () => [],
+    register: (definition) => { defs.push(definition); return () => {} },
+  }
+  const ctx = {
+    get: (name) => {
+      if (name === 'commands') return commands
+      if (name === 'attachments') return store
+      if (name === 'fs') return fs
+      return undefined
+    },
+    effect: (fn) => fn(),
+    logger: { warn: () => {} },
+  }
+  installRolegroupCommands(ctx)
+  return {
+    rg: defs.find((definition) => definition.name === 'rg'),
+    rolegroup: defs.find((definition) => definition.name === 'rolegroup'),
+  }
+}
+
+function makeRgAttachmentStore(options = {}) {
+  const calls = { image: [], file: [] }
+  const store = {}
+  if (!options.omitImage) {
+    store.imageHostPath = (ref) => {
+      calls.image.push(ref)
+      if (options.imageError) throw options.imageError
+      return Object.hasOwn(options, 'imagePath') ? options.imagePath : RG_IMAGE_HOST_PATH
+    }
+  }
+  if (!options.omitFile) {
+    store.fileHostPath = (ref) => {
+      calls.file.push(ref)
+      if (options.fileError) throw options.fileError
+      return Object.hasOwn(options, 'filePath') ? options.filePath : RG_FILE_HOST_PATH
+    }
+  }
+  return { store, calls }
+}
+
+function makeRgAttachmentFs() {
+  const calls = []
+  const fs = {
+    processPathFromHostPath: (hostPath) => {
+      calls.push(hostPath)
+      if (hostPath === RG_IMAGE_HOST_PATH) return RG_IMAGE_MAPPED_PATH
+      if (hostPath === RG_FILE_HOST_PATH) return RG_FILE_MAPPED_PATH
+      return undefined
+    },
+  }
+  return { fs, calls }
+}
+
+function rgMessageText(message) {
+  return message.content.at(-1).text
+}
+
+function rgMessageAttachmentLines(message) {
+  return rgMessageText(message).split('\n').filter((line) => /^- (?:image|file|unknown)｜/u.test(line))
+}
+
+function rgExpectedImageLine(hostPath, displayName = 'screen.png') {
+  const pathText = hostPath === undefined ? RG_ATTACHMENT_UNAVAILABLE : `宿主路径：${JSON.stringify(hostPath)}`
+  return `- image｜显示名：${JSON.stringify(displayName)}｜mediaType："image/png"｜尺寸：1280x720｜${pathText}`
+}
+
+function rgExpectedFileLine(hostPath) {
+  const pathText = hostPath === undefined ? RG_ATTACHMENT_UNAVAILABLE : `宿主路径：${JSON.stringify(hostPath)}`
+  return `- file｜显示名："requirements.txt"｜bytes：2048｜${pathText}`
+}
+
+await okAsync('command: /rg 附件 handler——AC-10/N4 store 原 ref、映射前路径、原块与清单', async () => {
+  const { image, file, imageRef, fileRef } = makeRgAttachmentPureDetails()
+  const { store, calls: pathCalls } = makeRgAttachmentStore()
+  const { rg } = makeRgAttachmentCommands({ store })
+  const followups = []
+  const agent = { session: { header: {} }, followup: (message) => followups.push(message) }
+  const result = await rg.handler({
+    rawInput: '检查附件',
+    attachments: [image, file],
+    agent,
+    signal: new AbortController().signal,
+  })
+  assert.equal(result.kind, 'success', result.text)
+  assert.equal(followups.length, 1)
+  assert.deepEqual(pathCalls.image, [imageRef], 'imageHostPath 必须收到原始 ref 一次')
+  assert.deepEqual(pathCalls.file, [fileRef], 'fileHostPath 必须收到原始 ref 一次')
+  assert.equal(pathCalls.image[0], imageRef)
+  assert.equal(pathCalls.file[0], fileRef)
+  const message = followups[0]
+  assert.equal(message.content[0], image)
+  assert.equal(message.content[1], file)
+  assert.equal(message.content[2].type, 'text')
+  assert.deepEqual(rgMessageAttachmentLines(message), [rgExpectedImageLine(RG_IMAGE_HOST_PATH), rgExpectedFileLine(RG_FILE_HOST_PATH)])
+})
+
+await okAsync('command: /rg 附件 handler——AC-11/N5a 无 store 仍转发，旧 undefined 附件调用兼容', async () => {
+  const { image, file } = makeRgAttachmentPureDetails()
+  const { rg } = makeRgAttachmentCommands()
+  const followups = []
+  const agent = { session: { header: {} }, followup: (message) => followups.push(message) }
+  const signal = new AbortController().signal
+  const result = await rg.handler({ rawInput: '检查附件', attachments: [image, file], agent, signal })
+  assert.equal(result.kind, 'success', result.text)
+  assert.equal(followups.length, 1)
+  const message = followups[0]
+  assert.equal(message.content[0], image)
+  assert.equal(message.content[1], file)
+  assert.deepEqual(rgMessageAttachmentLines(message), [rgExpectedImageLine(undefined), rgExpectedFileLine(undefined)])
+
+  const plain = await rg.handler({ rawInput: '无附件', attachments: undefined, agent, signal })
+  assert.equal(plain.kind, 'success', plain.text)
+  assert.equal(followups.length, 2)
+  assert.equal(followups[1].content.length, 1)
+  assert.equal(followups[1].content[0].type, 'text')
+  assert.ok(!followups[1].content[0].text.includes('附件清单（按提交顺序）：'))
+})
+
+await okAsync('command: /rg 附件 handler——AC-12/N5b image 异常不吞后续 file 路径', async () => {
+  const { image, file, imageRef, fileRef } = makeRgAttachmentPureDetails()
+  const { store, calls: pathCalls } = makeRgAttachmentStore({ imageError: new Error('bad image ref') })
+  const { rg } = makeRgAttachmentCommands({ store })
+  const followups = []
+  const agent = { session: { header: {} }, followup: (message) => followups.push(message) }
+  const result = await rg.handler({
+    rawInput: '检查附件', attachments: [image, file], agent, signal: new AbortController().signal,
+  })
+  assert.equal(result.kind, 'success', result.text)
+  assert.equal(followups.length, 1)
+  assert.deepEqual(pathCalls.image, [imageRef])
+  assert.deepEqual(pathCalls.file, [fileRef], 'image 抛错后 file 方法仍须调用一次')
+  const message = followups[0]
+  assert.equal(message.content[0], image)
+  assert.equal(message.content[1], file)
+  assert.deepEqual(rgMessageAttachmentLines(message), [
+    rgExpectedImageLine(undefined, '(未命名)'),
+    rgExpectedFileLine(RG_FILE_HOST_PATH),
+  ])
+})
+
+await okAsync('command: /rolegroup 附件分支——AC-13/N6 非 work 统一拒绝，work 正向放行', async () => {
+  const { image } = makeRgAttachmentPureDetails()
+  const { store } = makeRgAttachmentStore()
+  const { rolegroup } = makeRgAttachmentCommands({ store })
+  const followups = []
+  const agent = { session: { header: {} }, followup: (message) => followups.push(message) }
+  const signal = new AbortController().signal
+  for (const rawInput of ['doctor', 'init', '', 'help', '--help', 'unknown']) {
+    const result = await rolegroup.handler({ rawInput, attachments: [image], agent, signal })
+    assert.equal(result.kind, 'error', `${rawInput || '<裸输入>'} 必须拒绝附件`)
+    assert.ok(result.text.startsWith(RG_NON_WORK_ATTACHMENT_ERROR), `${rawInput || '<裸输入>'}：${result.text}`)
+    assert.equal(followups.length, 0, `${rawInput || '<裸输入>'} 不得 followup`)
+  }
+  const work = await rolegroup.handler({ rawInput: 'work 任务 A', attachments: [image], agent, signal })
+  assert.equal(work.kind, 'success', work.text)
+  assert.equal(followups.length, 1)
+  assert.ok(rgMessageText(followups[0]).includes('任务 A'))
+})
+
+await okAsync('command: /rg 与 /rolegroup 纯附件——AC-14/N7 空任务两路放行并注入默认正文', async () => {
+  const { image, file } = makeRgAttachmentPureDetails()
+  const { store } = makeRgAttachmentStore()
+  const { rg, rolegroup } = makeRgAttachmentCommands({ store })
+  const signal = new AbortController().signal
+
+  const shortCalls = []
+  const shortAgent = { session: { header: {} }, followup: (message) => shortCalls.push(message) }
+  const shortResult = await rg.handler({ rawInput: '', attachments: [image], agent: shortAgent, signal })
+  assert.equal(shortResult.kind, 'success', shortResult.text)
+  assert.equal(shortCalls.length, 1)
+  assert.ok(rgMessageText(shortCalls[0]).includes(RG_ATTACHMENT_DEFAULT_BODY))
+  assert.ok(rgMessageText(shortCalls[0]).includes('附件清单（按提交顺序）：'))
+  assert.equal(shortCalls[0].content[0], image)
+
+  const longCalls = []
+  const longAgent = { session: { header: {} }, followup: (message) => longCalls.push(message) }
+  const longResult = await rolegroup.handler({ rawInput: 'work   ', attachments: [file], agent: longAgent, signal })
+  assert.equal(longResult.kind, 'success', longResult.text)
+  assert.equal(longCalls.length, 1)
+  assert.ok(rgMessageText(longCalls[0]).includes(RG_ATTACHMENT_DEFAULT_BODY))
+  assert.ok(rgMessageText(longCalls[0]).includes('附件清单（按提交顺序）：'))
+  assert.equal(longCalls[0].content[0], file)
+})
+
+await okAsync('command: /rg 附件 handler——AC-15/N9 signal、子会话、缺 agent 均零解析零注入', async () => {
+  const { image, file } = makeRgAttachmentPureDetails()
+  const { store, calls: pathCalls } = makeRgAttachmentStore()
+  const { rg } = makeRgAttachmentCommands({ store })
+  const followups = []
+  const rootAgent = { session: { header: {} }, followup: (message) => followups.push(message) }
+  const aborted = new AbortController()
+  aborted.abort()
+  const cancelled = await rg.handler({ rawInput: '检查附件', attachments: [image, file], agent: rootAgent, signal: aborted.signal })
+  assert.equal(cancelled.kind, 'error')
+  assert.equal(followups.length, 0)
+  assert.deepEqual(pathCalls, { image: [], file: [] }, 'signal 中止不得解析路径')
+
+  const childAgent = { session: { header: { origin: 'subagent', delegationDepth: 1 } }, followup: (message) => followups.push(message) }
+  const child = await rg.handler({
+    rawInput: '检查附件', attachments: [image, file], agent: childAgent, signal: new AbortController().signal,
+  })
+  assert.equal(child.kind, 'error')
+  assert.ok(child.text.includes('仅主会话'))
+  assert.equal(followups.length, 0)
+  assert.deepEqual(pathCalls, { image: [], file: [] }, '子会话不得解析路径')
+
+  const missingAgent = await rg.handler({
+    rawInput: '检查附件', attachments: [image, file], signal: new AbortController().signal,
+  })
+  assert.equal(missingAgent.kind, 'error')
+  assert.ok(missingAgent.text.includes('缺少可注入的 agent'), missingAgent.text)
+  assert.equal(followups.length, 0)
+  assert.deepEqual(pathCalls, { image: [], file: [] }, '缺 agent 不得解析路径')
+})
+
+await okAsync('command: /rg 附件 fs 映射——AC-34 映射值、undefined、fs 缺席三种独立场景', async () => {
+  const signal = new AbortController().signal
+
+  const mappedFixture = makeRgAttachmentPureDetails()
+  const mappedStore = makeRgAttachmentStore()
+  const mappedFs = makeRgAttachmentFs()
+  const mappedCommands = makeRgAttachmentCommands({ store: mappedStore.store, fs: mappedFs.fs })
+  const mappedCalls = []
+  const mappedAgent = { session: { header: {} }, followup: (message) => mappedCalls.push(message) }
+  const mapped = await mappedCommands.rg.handler({
+    rawInput: '检查附件', attachments: [mappedFixture.image, mappedFixture.file], agent: mappedAgent, signal,
+  })
+  assert.equal(mapped.kind, 'success', mapped.text)
+  assert.deepEqual(mappedFs.calls, [RG_IMAGE_HOST_PATH, RG_FILE_HOST_PATH])
+  const mappedText = rgMessageText(mappedCalls[0])
+  assert.ok(mappedText.includes(`宿主路径：${JSON.stringify(RG_IMAGE_MAPPED_PATH)}`), mappedText)
+  assert.ok(mappedText.includes(`宿主路径：${JSON.stringify(RG_FILE_MAPPED_PATH)}`), mappedText)
+  assert.ok(!mappedText.includes(RG_IMAGE_HOST_PATH) && !mappedText.includes(RG_FILE_HOST_PATH), '清单只能含映射值，不得泄漏 raw hostPath')
+
+  const undefinedFixture = makeRgAttachmentPureDetails()
+  const undefinedStore = makeRgAttachmentStore()
+  const undefinedFsCalls = []
+  const undefinedFs = { processPathFromHostPath: (hostPath) => { undefinedFsCalls.push(hostPath); return undefined } }
+  const undefinedCommands = makeRgAttachmentCommands({ store: undefinedStore.store, fs: undefinedFs })
+  const undefinedCalls = []
+  const undefinedAgent = { session: { header: {} }, followup: (message) => undefinedCalls.push(message) }
+  const undefinedResult = await undefinedCommands.rg.handler({
+    rawInput: '检查附件', attachments: [undefinedFixture.image, undefinedFixture.file], agent: undefinedAgent, signal,
+  })
+  assert.equal(undefinedResult.kind, 'success', undefinedResult.text)
+  assert.deepEqual(undefinedFsCalls, [RG_IMAGE_HOST_PATH, RG_FILE_HOST_PATH])
+  const undefinedText = rgMessageText(undefinedCalls[0])
+  assert.deepEqual(rgMessageAttachmentLines(undefinedCalls[0]), [rgExpectedImageLine(undefined), rgExpectedFileLine(undefined)])
+  assert.ok(!undefinedText.includes(RG_IMAGE_HOST_PATH) && !undefinedText.includes(RG_FILE_HOST_PATH), 'fs 映射 undefined 时不得回落 raw hostPath')
+
+  const fallbackFixture = makeRgAttachmentPureDetails()
+  const fallbackStore = makeRgAttachmentStore()
+  const fallbackCommands = makeRgAttachmentCommands({ store: fallbackStore.store })
+  const fallbackCalls = []
+  const fallbackAgent = { session: { header: {} }, followup: (message) => fallbackCalls.push(message) }
+  const fallback = await fallbackCommands.rg.handler({
+    rawInput: '检查附件', attachments: [fallbackFixture.image, fallbackFixture.file], agent: fallbackAgent, signal,
+  })
+  assert.equal(fallback.kind, 'success', fallback.text)
+  assert.deepEqual(rgMessageAttachmentLines(fallbackCalls[0]), [rgExpectedImageLine(RG_IMAGE_HOST_PATH), rgExpectedFileLine(RG_FILE_HOST_PATH)])
+})
+
+await okAsync('command: /rg 附件降级矩阵——AC-35 名称、非法路径、缺方法与 null 夹心', async () => {
+  const signal = new AbortController().signal
+
+  for (const badName of [undefined, 42]) {
+    const { file } = makeRgAttachmentPureDetails()
+    const imageRef = Object.freeze({
+      ...(badName === undefined ? {} : { name: badName }),
+      mediaType: 'image/png', width: 1280, height: 720,
+    })
+    const image = Object.freeze({ type: 'image', attachment: imageRef })
+    const { store } = makeRgAttachmentStore()
+    const { rg } = makeRgAttachmentCommands({ store })
+    const followups = []
+    const agent = { session: { header: {} }, followup: (message) => followups.push(message) }
+    const result = await rg.handler({ rawInput: '检查附件', attachments: [image, file], agent, signal })
+    assert.equal(result.kind, 'success', `name=${String(badName)}：${result.text}`)
+    assert.equal(followups.length, 1)
+    assert.equal(followups[0].content[0], image)
+    assert.equal(followups[0].content[1], file)
+    assert.deepEqual(rgMessageAttachmentLines(followups[0]), [
+      rgExpectedImageLine(RG_IMAGE_HOST_PATH, '(未命名)'),
+      rgExpectedFileLine(RG_FILE_HOST_PATH),
+    ], `name=${String(badName)} 必须归一为未命名，后续 file 不中断`)
+  }
+
+  for (const target of ['imagePath', 'filePath']) {
+    for (const badPath of [undefined, '', 42]) {
+      const { image, file, imageRef, fileRef } = makeRgAttachmentPureDetails()
+      const { store, calls: pathCalls } = makeRgAttachmentStore({ [target]: badPath })
+      const { rg } = makeRgAttachmentCommands({ store })
+      const followups = []
+      const agent = { session: { header: {} }, followup: (message) => followups.push(message) }
+      const result = await rg.handler({ rawInput: '检查附件', attachments: [image, file], agent, signal })
+      assert.equal(result.kind, 'success', `${target}=${String(badPath)}：${result.text}`)
+      assert.equal(followups.length, 1)
+      assert.equal(followups[0].content[0], image)
+      assert.equal(followups[0].content[1], file)
+      const expected = target === 'imagePath'
+        ? [rgExpectedImageLine(undefined), rgExpectedFileLine(RG_FILE_HOST_PATH)]
+        : [rgExpectedImageLine(RG_IMAGE_HOST_PATH), rgExpectedFileLine(undefined)]
+      assert.deepEqual(rgMessageAttachmentLines(followups[0]), expected, `${target}=${String(badPath)} 必须只降级该项`)
+      if (target === 'imagePath') assert.deepEqual(pathCalls.file, [fileRef], '非法 image 路径不得中断 file')
+      else assert.deepEqual(pathCalls.image, [imageRef], '非法 file 路径不得影响 image')
+    }
+  }
+
+  const missingMethodFixture = makeRgAttachmentPureDetails()
+  const missingMethodStore = makeRgAttachmentStore({ omitFile: true })
+  const missingMethodCommands = makeRgAttachmentCommands({ store: missingMethodStore.store })
+  const missingMethodCalls = []
+  const missingMethodAgent = { session: { header: {} }, followup: (message) => missingMethodCalls.push(message) }
+  const missingMethod = await missingMethodCommands.rg.handler({
+    rawInput: '检查附件',
+    attachments: [missingMethodFixture.image, missingMethodFixture.file],
+    agent: missingMethodAgent,
+    signal,
+  })
+  assert.equal(missingMethod.kind, 'success', missingMethod.text)
+  assert.equal(missingMethodCalls.length, 1)
+  assert.equal(missingMethodCalls[0].content[0], missingMethodFixture.image)
+  assert.equal(missingMethodCalls[0].content[1], missingMethodFixture.file)
+  assert.deepEqual(rgMessageAttachmentLines(missingMethodCalls[0]), [
+    rgExpectedImageLine(RG_IMAGE_HOST_PATH),
+    rgExpectedFileLine(undefined),
+  ])
+  assert.deepEqual(missingMethodStore.calls.image, [missingMethodFixture.imageRef], '缺 file 方法不得影响 image 路径')
+
+  const nullFixture = makeRgAttachmentPureDetails()
+  const nullStore = makeRgAttachmentStore()
+  const nullCommands = makeRgAttachmentCommands({ store: nullStore.store })
+  const nullCalls = []
+  const nullAgent = { session: { header: {} }, followup: (message) => nullCalls.push(message) }
+  const nullResult = await nullCommands.rg.handler({
+    rawInput: '检查附件',
+    attachments: [nullFixture.image, null, nullFixture.file],
+    agent: nullAgent,
+    signal,
+  })
+  assert.equal(nullResult.kind, 'success', nullResult.text)
+  assert.equal(nullCalls.length, 1)
+  const nullMessage = nullCalls[0]
+  assert.equal(nullMessage.content.length, 4)
+  assert.equal(nullMessage.content[0], nullFixture.image)
+  assert.equal(nullMessage.content[1], null)
+  assert.equal(nullMessage.content[2], nullFixture.file)
+  assert.equal(nullMessage.content[3].type, 'text')
+  assert.deepEqual(rgMessageAttachmentLines(nullMessage), [
+    rgExpectedImageLine(RG_IMAGE_HOST_PATH),
+    RG_UNKNOWN_ATTACHMENT_LINE,
+    rgExpectedFileLine(RG_FILE_HOST_PATH),
+  ])
+  assert.deepEqual(nullStore.calls.image, [nullFixture.imageRef])
+  assert.deepEqual(nullStore.calls.file, [nullFixture.fileRef], 'null 夹心不得吞掉后续 file 解析')
 })
 
 await okAsync('command: runDoctor 端到端（假 llm）：去重后 provider 各查一次（RK2），输出含表格', async () => {
