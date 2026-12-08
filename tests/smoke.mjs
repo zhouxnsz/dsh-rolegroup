@@ -1513,6 +1513,29 @@ await okAsync('command: /rg 与 /rolegroup 纯附件——AC-14/N7 空任务两�
   assert.equal(longCalls[0].content[0], file)
 })
 
+await okAsync('command: /rg 附件分支——AC-17 补强：无附件空任务差别保留（§3.4 逐字承诺）', async () => {
+  const { rg, rolegroup } = makeRgAttachmentCommands({})
+  const signal = new AbortController().signal
+  const calls = []
+  const rootAgent = { session: { header: {} }, followup: (message) => calls.push(message) }
+
+  // 无附件空 work：仍走 usage 分支（success + USAGE），不得误入 handleRg。
+  for (const rawInput of ['work', 'work   ']) {
+    const result = await rolegroup.handler({ rawInput, agent: rootAgent, signal })
+    assert.equal(result.kind, 'success', `无附件 ${JSON.stringify(rawInput)} 必须 success+USAGE：${result.text}`)
+    assert.ok(result.text.startsWith('用法：/rolegroup <子命令>'), result.text)
+    assert.ok(result.text.includes('work <任务>'), result.text)
+  }
+  assert.equal(calls.length, 0, '无附件空 work 不得注入')
+
+  // 无附件 /rg 空白：error + RG_USAGE 精确首行（既有用例只锁 kind，这里锁文案归属）。
+  const rgEmpty = await rg.handler({ rawInput: '   ', agent: rootAgent, signal })
+  assert.equal(rgEmpty.kind, 'error')
+  assert.ok(rgEmpty.text.startsWith('用法：/rg <任务>'), rgEmpty.text)
+  assert.ok(rgEmpty.text.includes('可附图片/文件'), rgEmpty.text)
+  assert.equal(calls.length, 0, '无附件空白 /rg 不得注入')
+})
+
 await okAsync('command: /rg 附件 handler——AC-15/N9 signal、子会话、缺 agent 均零解析零注入', async () => {
   const { image, file } = makeRgAttachmentPureDetails()
   const { store, calls: pathCalls } = makeRgAttachmentStore()
