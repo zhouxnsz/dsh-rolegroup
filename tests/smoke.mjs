@@ -1038,7 +1038,7 @@ ok('command: 注册元数据 name/description/input.hint，无条件 attachments
   assert.ok(rolegroup, '必须注册 /rolegroup')
   assert.ok(rg, '必须注册 /rg')
   assert.ok(typeof rolegroup.description === 'string' && rolegroup.description.length > 0 && rolegroup.description.length <= 80, rolegroup.description)
-  assert.equal(rolegroup.input?.hint, '[doctor|init|work]')
+  assert.equal(rolegroup.input?.hint, '[doctor|init|stats|work]')
   assert.equal(rolegroup.input?.attachments, true)
   assert.equal(typeof rolegroup.handler, 'function')
   assert.ok(typeof rg.description === 'string' && rg.description.length > 0 && rg.description.length <= 80, rg.description)
@@ -7793,6 +7793,270 @@ await okAsync('stats T1a/AC-12：write/rename 失败不 reject、内存不丢且
     assert.equal(payload.roles[0].total, 1, 'final flush 失败也不得丢内存计数')
     assert.deepEqual([...memory.files.keys()], [], `${failureKind} 失败后临时文件必须清理`)
   }
+})
+
+// --- role usage stats 0.16.0 / T1b：apply 接线、路由刷新与 /rolegroup stats ---
+function makeStatsCommandCtx(getStatsPayload) {
+  const defs = []
+  const commands = {
+    list: () => [],
+    register: (definition) => { defs.push(definition); return () => {} },
+  }
+  const ctx = {
+    get: (name) => (name === 'commands' ? commands : undefined),
+    effect: (fn) => fn(),
+    logger: { warn: () => {} },
+  }
+  installRolegroupCommands(ctx, { getStatsPayload })
+  return {
+    rg: defs.find((definition) => definition.name === 'rg'),
+    rolegroup: defs.find((definition) => definition.name === 'rolegroup'),
+    defs,
+  }
+}
+
+function statsCommandsService(defs) {
+  return { list: () => [], register: (definition) => { defs.push(definition); return () => {} } }
+}
+
+await okAsync('stats T1b/AC-13：重复 compose 仍一个 listener/两个 host effect，订阅失败降级', async () => {
+  const tmp = await mkdtemp(join(tmpdir(), 'dsh-rg-stats-listener-'))
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = tmp
+  const timers = makeFakeTimers()
+  __setTestOverrides({
+    debounceMs: 3000, maxWaitMs: 10000, setTimeoutFn: timers.setTimeoutFn,
+    clearTimeoutFn: timers.clearTimeoutFn, watchDebounceMs: 300, statsDebounceMs: 1000,
+  })
+  try {
+    const entry = makeEntryConfig([], false)
+    const fake = makeFakeCtx()
+    await apply(fake.ctx, entry.config)
+    timers.advance(3000)
+    await waitForReport(reportPathOf(tmp))
+    assert.equal(fake.calls.on.filter((call) => call.event === 'tools/result').length, 1)
+    assert.equal(fake.calls.effectCleanups.length, 2, '统计监听必须并入第二个 host effect')
+
+    for (const [index, model] of ['k3.1-a', 'k3.1-b'].entries()) {
+      entry.setEnabled(true)
+      entry.setRoles([{ toolName: 'coder', provider: 'kimi-coding', model }])
+      for (const call of fake.calls.on.filter((item) => item.event === 'loader/volatile-update')) call.cb()
+      timers.advance(300)
+      await waitForCond(() => fake.calls.plugin.length === BUILTIN_COUNT * (index + 2), `第 ${index + 1} 次 compose 完成`)
+      assert.equal(fake.calls.on.filter((call) => call.event === 'tools/result').length, 1, '重复 compose 不得重复挂 listener')
+      assert.equal(fake.calls.effectCleanups.length, 2)
+    }
+    console.log(`    stats listener/effect: listener=${fake.calls.on.filter((call) => call.event === 'tools/result').length}, hostEffect=${fake.calls.effectCleanups.length}, compose=2`)
+    await Promise.all(fake.calls.effectCleanups.filter((fn) => typeof fn === 'function').map((fn) => fn()))
+
+    const defs = []
+    const thrown = makeFakeCtx({
+      services: { commands: statsCommandsService(defs) },
+      on: () => { throw new Error('事件系统不可用') },
+    })
+    await assert.doesNotReject(apply(thrown.ctx, { debounceMs: 1, maxWaitMs: 5, statsDebounceMs: 1 }))
+    assert.ok(defs.some((definition) => definition.name === 'rolegroup'), 'ctx.on 抛错不得拖垮命令注册')
+    assert.equal(thrown.calls.plugin.length, BUILTIN_COUNT, 'ctx.on 抛错不得拖垮角色注册')
+    assert.ok(thrown.logs.warn.some((message) => message.includes('tools/result') && message.includes('不可订阅')))
+    await Promise.all(thrown.calls.effectCleanups.filter((fn) => typeof fn === 'function').map((fn) => fn()))
+  } finally {
+    __setTestOverrides(undefined)
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
+  }
+})
+
+await okAsync('stats T1b/AC-14/16/21：provisional→备用路由、共享 listener/命令与独立 stats.json', async () => {
+  const tmp = await mkdtemp(join(tmpdir(), 'dsh-rg-stats-host-'))
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = tmp
+  try {
+    const defs = []
+    const fake = makeFakeCtx({
+      services: {
+        commands: statsCommandsService(defs),
+        llm: {
+          listProviders: () => [{ id: 'deepseek-account' }],
+          listModels: async () => [{ id: 'deepseek-flash' }],
+        },
+      },
+    })
+    await apply(fake.ctx, { debounceMs: 1, maxWaitMs: 5, statsDebounceMs: 1 })
+    const listener = fake.calls.on.find((call) => call.event === 'tools/result')?.cb
+    assert.equal(typeof listener, 'function')
+    const statsCommand = defs.find((definition) => definition.name === 'rolegroup')
+
+    listener(statsExec('coder'), statsSuccess())
+    const provisional = await statsCommand.handler({ rawInput: 'stats' })
+    assert.equal(provisional.kind, 'success', provisional.text)
+    assert.ok(provisional.text.includes('主 kimi-coding/k3.1-pro'), provisional.text)
+    const provisionalRoute = provisional.text.split('\n').find((line) => line.includes('路由分布'))
+
+    const report = await waitForReport(reportPathOf(tmp))
+    assert.deepEqual(Object.keys(report).sort(), ['configError', 'configMtimeMs', 'configSource', 'failed', 'invalid', 'problems', 'registered', 'time'])
+    assert.equal(Object.hasOwn(report, 'stats'), false, 'last-startup.json 不得增加 stats 键')
+    const reportCoder = report.registered.find((role) => role.toolName === 'coder')
+    assert.equal(reportCoder.provider, 'deepseek-account')
+    assert.equal(reportCoder.model, 'deepseek-flash')
+    assert.equal(reportCoder.primary, 'kimi-coding/k3.1-pro')
+    assert.equal(reportCoder.degraded, true)
+
+    listener(statsExec('coder'), statsSuccess())
+    const finalized = await statsCommand.handler({ rawInput: 'stats' })
+    assert.equal(finalized.kind, 'success', finalized.text)
+    assert.ok(finalized.text.includes('coder：2 次'), finalized.text)
+    assert.ok(finalized.text.includes('备用 deepseek-account/deepseek-flash（主 kimi-coding/k3.1-pro）'), finalized.text)
+    const finalizedRoute = finalized.text.split('\n').find((line) => line.includes('路由分布'))
+    console.log(`    路由集成 provisional: ${provisionalRoute}`)
+    console.log(`    路由集成 finalized: ${finalizedRoute}`)
+
+    const diskPath = join(tmp, 'plugins', 'dsh-rolegroup', 'stats.json')
+    await waitForCond(() => {
+      try { return JSON.parse(readFileSync(diskPath, 'utf8')).roles[0]?.total === 2 } catch { return false }
+    }, 'stats.json 独立写入两次调用')
+    const disk = JSON.parse(readFileSync(diskPath, 'utf8'))
+    assert.equal(disk.roles[0].total, 2, 'listener、命令与磁盘必须看到同一累计')
+    assert.deepEqual(disk.roles[0].routes.map((route) => [route.kind, route.count]), [['primary', 1], ['fallback', 1]])
+    await Promise.all(fake.calls.effectCleanups.filter((fn) => typeof fn === 'function').map((fn) => fn()))
+  } finally {
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
+  }
+})
+
+await okAsync('stats T1b/AC-15：compose finalize 未完成时归 unknown/reconfiguring，成功后恢复', async () => {
+  const tmp = await mkdtemp(join(tmpdir(), 'dsh-rg-stats-compose-'))
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = tmp
+  const timers = makeFakeTimers()
+  let release
+  __setTestOverrides({
+    debounceMs: 3000, maxWaitMs: 10000, setTimeoutFn: timers.setTimeoutFn,
+    clearTimeoutFn: timers.clearTimeoutFn, watchDebounceMs: 300, statsDebounceMs: 1000,
+  })
+  try {
+    const defs = []
+    const presets = makeFakeAgentPresets()
+    const entry = makeEntryConfig([], false)
+    const fake = makeFakeCtx({
+      services: {
+        commands: statsCommandsService(defs),
+        agentPresets: presets.service,
+        loader: makeContractLoader(),
+      },
+    })
+    await apply(fake.ctx, entry.config)
+    timers.advance(3000)
+    await waitForReport(reportPathOf(tmp))
+    const listener = fake.calls.on.find((call) => call.event === 'tools/result')?.cb
+    const statsCommand = defs.find((definition) => definition.name === 'rolegroup')
+    listener(statsExec('coder'), statsSuccess())
+
+    release = presets.holdList()
+    entry.setEnabled(true)
+    entry.setRoles([{ toolName: 'coder', provider: 'kimi-coding', model: 'k3.1-pro' }])
+    for (const call of fake.calls.on.filter((item) => item.event === 'loader/volatile-update')) call.cb()
+    timers.advance(300)
+    await waitForCond(() => presets.calls.filter((call) => call[0] === 'list').length >= 2, 'compose 已进入被保持的 finalize')
+    listener(statsExec('coder'), statsSuccess())
+    const during = await statsCommand.handler({ rawInput: 'stats' })
+    const duringRoute = during.text.split('\n').find((line) => line.includes('路由分布'))
+    assert.ok(duringRoute.includes('unknown/reconfiguring ×1'), during.text)
+    console.log(`    路由集成 compose: ${duringRoute}`)
+
+    release()
+    release = undefined
+    await readReportWhen(tmp, (report) => report.configSource !== null)
+    listener(statsExec('coder'), statsSuccess())
+    const after = await statsCommand.handler({ rawInput: 'stats' })
+    assert.ok(after.text.includes('主 kimi-coding/k3.1-pro ×2'), after.text)
+    assert.equal(fake.calls.on.filter((call) => call.event === 'tools/result').length, 1)
+    await Promise.all(fake.calls.effectCleanups.filter((fn) => typeof fn === 'function').map((fn) => fn()))
+  } finally {
+    release?.()
+    __setTestOverrides(undefined)
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
+  }
+})
+
+await okAsync('stats T1b/AC-17/18：精确 parser、USAGE 只加 stats、description/hint 更新', async () => {
+  assert.deepEqual(parseRolegroupCommand('  stats  '), { kind: 'stats' })
+  assert.deepEqual(parseRolegroupCommand('stats extra'), { kind: 'unknown', sub: 'stats extra' })
+  const { rolegroup } = makeStatsCommandCtx(() => createEmptyStats(STATS_EPOCH))
+  assert.ok(rolegroup.description.includes('调用统计') && rolegroup.description.length <= 80, rolegroup.description)
+  assert.equal(rolegroup.input.hint, '[doctor|init|stats|work]')
+  const usage = await rolegroup.handler({ rawInput: '' })
+  assert.equal(usage.kind, 'success')
+  const lines = usage.text.split('\n')
+  assert.ok(lines.includes('  stats             角色调用统计（本机累计；不接收附件）'))
+  assert.ok(lines.includes('  doctor            角色表体检（读上次启动快照，比对当前 provider/模型可用性并给修复建议；不接收附件）'))
+  assert.ok(lines.includes('  init              导出当前生效的角色绑定（JSONC 文本；仅供留档/比对；不接收附件）'))
+  assert.ok(lines.includes('  work <任务>       按角色委派（同 /rg；可附图片/文件，纯附件可省略任务文本）'))
+})
+
+await okAsync('stats T1b/AC-19：命令全文含总览/角色/路由，排序与空态精确', async () => {
+  let stats = createEmptyStats(STATS_EPOCH)
+  stats = statsReduce(stats, statsExec('coder'), statsSuccess(), STATS_T1, () => ({
+    kind: 'fallback', provider: 'deepseek-account', model: 'deepseek-flash', primary: 'kimi-coding/k3.1-pro',
+  }))
+  stats = statsReduce(stats, statsExec('coder'), statsFailure('TIMEOUT'), STATS_T2, () => ({ kind: 'unknown', reason: 'unmapped' }))
+  stats = statsReduce(stats, statsExec('coder', { runtimeDepth: 1 }), statsFailure(), STATS_T3)
+  stats = statsReduce(stats, statsExec('analyst'), statsSuccess(), STATS_T1)
+  stats = statsReduce(stats, statsExec('analyst'), statsSuccess(), STATS_T2)
+  stats = statsReduce(stats, statsExec('scout'), statsFailure('ABORTED'), STATS_T1)
+  stats = statsReduce(stats, statsExec('scout'), statsFailure('ABORTED'), STATS_T2)
+  let payload = { ...stats, effectiveRoutes: [], persistence: { load: 'missing', path: '/example/stats.json', lastWriteError: null } }
+  const { rolegroup } = makeStatsCommandCtx(() => payload)
+  const result = await rolegroup.handler({ rawInput: 'stats' })
+  assert.equal(result.kind, 'success', result.text)
+  for (const needle of [
+    `statsEpoch：${STATS_EPOCH}`,
+    '总累计：7；真失败：1；取消：2；嵌套：1；未知工具：0',
+    `coder：3 次；真失败 1；取消 0；嵌套 1；降级 1；最近使用 ${STATS_T3}`,
+    '备用 deepseek-account/deepseek-flash（主 kimi-coding/k3.1-pro）×1',
+    'unknown/unmapped ×1',
+    '主 kimi-coding/k3.1-pro ×1',
+  ]) {
+    assert.ok(result.text.includes(needle), `命令文本缺少 ${needle}：\n${result.text}`)
+  }
+  const coderIndex = result.text.indexOf('coder：')
+  const analystIndex = result.text.indexOf('analyst：')
+  const scoutIndex = result.text.indexOf('scout：')
+  assert.ok(coderIndex >= 0 && coderIndex < analystIndex && analystIndex < scoutIndex, 'total 降序，同分按 toolName')
+  console.log(`    /rolegroup stats 全文:\n${result.text}`)
+
+  payload = { ...createEmptyStats(STATS_EPOCH), effectiveRoutes: [], persistence: payload.persistence }
+  const empty = await rolegroup.handler({ rawInput: 'stats' })
+  assert.equal(empty.kind, 'success')
+  assert.ok(empty.text.includes('尚无角色调用'))
+})
+
+await okAsync('stats T1b/AC-20：signal、getter 缺席/抛错与附件自拒均不抛', async () => {
+  const missing = makeStatsCommandCtx().rolegroup
+  const unavailable = await missing.handler({ rawInput: 'stats' })
+  assert.equal(unavailable.kind, 'error')
+  assert.ok(unavailable.text.startsWith('dsh-rolegroup stats：统计不可用'), unavailable.text)
+
+  const thrown = makeStatsCommandCtx(() => { throw new Error('payload exploded') }).rolegroup
+  const failure = await thrown.handler({ rawInput: 'stats' })
+  assert.equal(failure.kind, 'error')
+  assert.ok(failure.text.startsWith('dsh-rolegroup stats：统计不可用'), failure.text)
+  assert.ok(failure.text.includes('payload exploded'))
+
+  let reads = 0
+  const { rolegroup } = makeStatsCommandCtx(() => { reads += 1; return createEmptyStats(STATS_EPOCH) })
+  const aborted = new AbortController()
+  aborted.abort()
+  const cancelled = await rolegroup.handler({ rawInput: 'stats', signal: aborted.signal })
+  assert.equal(cancelled.kind, 'error')
+  assert.equal(cancelled.text, 'dsh-rolegroup stats：已取消（signal 已中止）')
+  assert.equal(reads, 0)
+
+  const withAttachment = await rolegroup.handler({ rawInput: 'stats', attachments: [statsExec('coder')] })
+  assert.equal(withAttachment.kind, 'error')
+  assert.ok(withAttachment.text.startsWith('/rolegroup：该子命令不接受附件；只有 work 可携带图片或文件。'))
+  assert.equal(reads, 0, '附件自拒不得读取 stats payload')
 })
 
 // --- v0.3 GUI 面板 T5c：源码卫生——client 源与 lib 产物均不含字面 NUL 字节（plans/v0.3-gui-panel.md §4 T5，v0.3/AC-28c）---
