@@ -110,6 +110,16 @@ Type:
 
 The plugin injects the task plus a "delegate by role" directive into the main session; the main model then picks from the roles registered on this machine, writes briefs, and dispatches. `/rolegroup work <task>` is the long alias. `/rg` is main-session only — child sessions get an error. It only triggers; whether to dispatch is still the main model's call.
 
+`/rg` and `/rolegroup work` accept both images and files, including an attachment-only call with no task text. The original attachment blocks are injected in submission order with the delegation directive. Its manifest lists each display name, type-specific metadata, and the host path mapped for the current execution environment; the main model should copy the relevant path verbatim into the child role's brief. With no task text, the directive asks for clarification from the attachments and, when needed, a user question instead of guessing. Stored copies are read-only: copy an attachment to a writable location before modifying it. Only child roles sharing this execution environment can read the manifest paths, and a child that cannot read one should report the limitation.
+
+The configurable defaults of the local attachment backend are 20 images per message, 50 MiB per image, 200 MiB total image bytes, 64,000,000 pixels, and 65,535 pixels per side. Files are stored as their original bytes, with no byte limit on files. The `/rg` handler does not repeat these checks.
+
+A normal prompt containing an image preflights the main route's image capability and rejects a text-only route. `/rg` uses command injection and skips that prompt preflight. A text-only main route receives `sha8` placeholder text containing only the first 8 characters of the image sha; the manifest's mediaType, dimensions, and mapped paths can still be delegated to an image-capable registered role. A child role that reads an image must have `image` in its effective route's declared inputs, or `read_image` fails with `IMAGE_UNSUPPORTED_MODEL`. For example, the maintainer's default `qwen4-max` route is text-only; check your effective route with `/rolegroup doctor` and the model catalog.
+
+In a session's `context` node, image and file blocks currently render as generic JSON blocks. This presentation does not change the content injected into the model.
+
+A turn injected by `rolegroup` has no Retry button after it fails. `UNSUPPORTED_CONTENT` is not automatically retried either, so submit the command again. Other error codes follow the upstream retry policy.
+
 After changing code, restart and open a new session. For panel saves, see §5.
 
 ## 3. Built-in roles
@@ -214,9 +224,10 @@ The default Agent preset must include control; in the tested environment, `stand
 
 | Command | What it does |
 |---|---|
-| `/rolegroup doctor` | Diagnose the current bindings and availability |
-| `/rolegroup init` | Print the current effective bindings as JSONC (nothing written) |
-| `/rg <task>` | Inject the delegate-by-role directive (main session) |
+| `/rolegroup doctor` | Diagnose the current bindings and availability; does not accept attachments |
+| `/rolegroup init` | Print the current effective bindings as JSONC (nothing written); does not accept attachments |
+| `/rg <task>` | Inject the delegate-by-role directive (main session); accepts images/files, and task text is optional for attachment-only calls |
+| `/rolegroup work <task>` | Long alias for `/rg`; accepts the same attachments |
 
 After installing, run `/rolegroup doctor` first. Healthy primary routes need no changes. A report that a built-in fallback is in use means the role works but is degraded; decide whether rebinding it in the panel is worthwhile. If a route is invalid or a role is pruned, open Settings → Role Routing and fix the binding.
 
