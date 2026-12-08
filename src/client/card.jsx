@@ -8,6 +8,7 @@ import { CARD_CSS } from './styles.js'
 import { distinctModels, fallbackCount, providerGroups, routeText } from './bindings.js'
 import { Avatar, Chip, Field, LinkButton, SelectField, StatusPill, TextAreaField } from './ui.jsx'
 import { RoleCards } from './views/cards.jsx'
+import { StatsPanel } from './views/stats.jsx'
 
 const CSS_TAG_ID = 'dsh-rolegroup/card.jsx'
 if (typeof document !== 'undefined' && document.querySelector('style[data-plugin-css=' + JSON.stringify(CSS_TAG_ID) + ']') === null) {
@@ -52,6 +53,7 @@ export function RolegroupCard(props) {
   const { t } = props
   const state = props.useRolegroupCard((snapshot) => snapshot)
   const [view, setView] = useState('list')
+  const [tab, setTab] = useState('config')
   const [detailName, setDetailName] = useState(null)
   const [pendingAdd, setPendingAdd] = useState(false)
 
@@ -79,6 +81,17 @@ export function RolegroupCard(props) {
     ? rows.find((row) => row.toolName === activeDetailName) ?? null
     : null
   const activeView = view === 'detail' && detailRow !== null ? 'detail' : 'list'
+  const selectTab = (next) => {
+    setTab(next)
+    props.setStatsActive?.(next === 'stats')
+  }
+  const onTabKeyDown = (event) => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+    event.preventDefault()
+    const next = tab === 'config' ? 'stats' : 'config'
+    selectTab(next)
+    focusSoon(() => document.getElementById(`dsh-rg-tab-${next}`))
+  }
   const head = (
     <div className="dsh-rg-headBlock">
       <div className="dsh-rg-head">
@@ -147,6 +160,7 @@ export function RolegroupCard(props) {
 
   const openRole = (row) => {
     props.selectRole(row.toolName)
+    setTab('config')
     setDetailName(row.toolName)
     setPendingAdd(false)
     setView('detail')
@@ -155,6 +169,8 @@ export function RolegroupCard(props) {
 
   const backToList = () => {
     const from = activeDetailName
+    if (tab === 'stats') props.setStatsActive?.(false)
+    setTab('config')
     setView('list')
     setDetailName(null)
     setPendingAdd(false)
@@ -450,32 +466,50 @@ export function RolegroupCard(props) {
       {activeView === 'list' ? (
         <>
           {head}
-          <div className="dsh-rg-summaryLine">
-            <p className="dsh-rg-summaryText">
-              {`${rows.length} ${t('roleCount')} · ${providerCount} ${t('providerCount')} · ${distinctModels(rows)} ${t('modelCount')}`}
-            </p>
-            <StatusPill className={`dsh-rg-status${state.mode === 'custom' ? ' dsh-rg-statusOn' : ''}`}>
-              {state.mode === 'custom'
-                ? `${t('statusCustom')} · ${state.overrides ?? 0} ${t('overridesCount')}`
-                : t('statusOfficial')}
-            </StatusPill>
+          <div className="dsh-rg-statsTabs" role="tablist" aria-label={t('statsTablistAria')}>
+            <button
+              type="button" role="tab" id="dsh-rg-tab-config" className={`dsh-rg-statsTab${tab === 'config' ? ' is-active' : ''}`}
+              aria-selected={tab === 'config' ? 'true' : 'false'} aria-controls="dsh-rg-panel-config" tabIndex={tab === 'config' ? 0 : -1}
+              disabled={state.saving} onClick={() => selectTab('config')} onKeyDown={onTabKeyDown}
+            >{t('statsConfigTab')}</button>
+            <button
+              type="button" role="tab" id="dsh-rg-tab-stats" className={`dsh-rg-statsTab${tab === 'stats' ? ' is-active' : ''}`}
+              aria-selected={tab === 'stats' ? 'true' : 'false'} aria-controls="dsh-rg-panel-stats" tabIndex={tab === 'stats' ? 0 : -1}
+              disabled={state.saving} onClick={() => selectTab('stats')} onKeyDown={onTabKeyDown}
+            >{t('statsUsageTab')}</button>
           </div>
-          {notices}
-          {rows.length > 0 ? (
-            <RoleCards rows={rows} t={t} gaps={gaps} onOpen={openRole} disabled={state.saving} />
-          ) : (
-            <div className="dsh-rg-cardsEmpty">
-              <p className="dsh-rg-empty">{state.takeover ? t('emptyTakeover') : t('emptyNotTakeover')}</p>
-              <p className="dsh-rg-help">{t('cardsEmptyHint')}</p>
-            </div>
-          )}
-          <div className="dsh-rg-tableFooter">
-            <button type="button" className="dsh-rg-add" disabled={disabled} onClick={addRole}>+ {t('addRole')}</button>
-            {state.mode === 'custom' ? (
-              <LinkButton className="dsh-rg-restore" title={t('restoreOfficialHint')} disabled={disabled} onClick={props.restoreOfficial}>
-                {t('restoreOfficial')}
-              </LinkButton>
-            ) : null}
+          <div className="dsh-rg-tabPanel" role="tabpanel" id={`dsh-rg-panel-${tab}`} aria-labelledby={`dsh-rg-tab-${tab}`}>
+            {tab === 'stats' ? <StatsPanel stats={state.stats} t={t} onRefresh={props.refreshStats} /> : (
+              <>
+                <div className="dsh-rg-summaryLine">
+                  <p className="dsh-rg-summaryText">
+                    {`${rows.length} ${t('roleCount')} · ${providerCount} ${t('providerCount')} · ${distinctModels(rows)} ${t('modelCount')}`}
+                  </p>
+                  <StatusPill className={`dsh-rg-status${state.mode === 'custom' ? ' dsh-rg-statusOn' : ''}`}>
+                    {state.mode === 'custom'
+                      ? `${t('statusCustom')} · ${state.overrides ?? 0} ${t('overridesCount')}`
+                      : t('statusOfficial')}
+                  </StatusPill>
+                </div>
+                {notices}
+                {rows.length > 0 ? (
+                  <RoleCards rows={rows} t={t} gaps={gaps} onOpen={openRole} disabled={state.saving} />
+                ) : (
+                  <div className="dsh-rg-cardsEmpty">
+                    <p className="dsh-rg-empty">{state.takeover ? t('emptyTakeover') : t('emptyNotTakeover')}</p>
+                    <p className="dsh-rg-help">{t('cardsEmptyHint')}</p>
+                  </div>
+                )}
+                <div className="dsh-rg-tableFooter">
+                  <button type="button" className="dsh-rg-add" disabled={disabled} onClick={addRole}>+ {t('addRole')}</button>
+                  {state.mode === 'custom' ? (
+                    <LinkButton className="dsh-rg-restore" title={t('restoreOfficialHint')} disabled={disabled} onClick={props.restoreOfficial}>
+                      {t('restoreOfficial')}
+                    </LinkButton>
+                  ) : null}
+                </div>
+              </>
+            )}
           </div>
         </>
       ) : (
@@ -508,9 +542,9 @@ export function RolegroupCard(props) {
         </div>
       )}
 
-      {about}
+      {tab === 'config' ? about : null}
 
-      {showSavebar ? (
+      {tab === 'config' && showSavebar ? (
         <footer className="dsh-rg-savebar" data-savebar="true">
             <p
               className="dsh-rg-saveFeedback"

@@ -212,6 +212,16 @@ The default Agent preset must include control; in the tested environment, `stand
 - **Team compatibility**: opt in per role; see [§4](#4-configuration) for when to enable it and the limits.
 - **Failures**: validation, write, and conflict failures keep the draft so you can fix it and retry, or discard it explicitly.
 
+### Usage statistics
+
+The Role Routing page has two segmented tabs: Role configuration and Usage statistics. The statistics page shows four totals: calls, true failures, active roles, and latest delegation. Two-line role rows are sorted by call count and include the model chip, true failures, historical fallback count, latest use, and a proportional bar. Separate sections list failures and noise (true failures by code/role, user cancellation, nested delegation rejection, unknown tools, and uncoded failures; only true failures enter the overview) and effective route distribution (primary, fallback, unknown, and per-route details).
+
+Entering the statistics tab reads once, a configuration save triggers another read, and Refresh reads on demand. Channel-unavailable, permission-denied, and read-failure states have distinct notices without affecting configuration editing or saving. Roles removed from the current configuration keep their history and appear greyed out as “Removed”.
+
+Accumulation starts when this feature is enabled, with `statsEpoch` as the starting point. Disk writes have a multi-second debounce window; this is local, non-audit-grade accounting. Concurrent processes sharing one `DSH_HOME` may undercount, an accepted limitation. The file is `~/.dsh/plugins/dsh-rolegroup/stats.json`. It stores role names, counts, routes, and timestamps, never task text or tool arguments; a damaged snapshot starts again from zero.
+
+The settings page reads through the Typert Remote endpoint `rolegroupStats/read`: zero arguments, `src-json`, owner-only, and not an HTTP route. The liveshare viewer's fixed action list excludes this endpoint, so the upstream policy is expected to deny it automatically; live viewer verification is UNVERIFIED. On older hosts without the typert surface, statistics fall back to the `/rolegroup stats` command and role functionality is unaffected.
+
 <p align="center">
   <img src="assets/screenshots/rolegroup-settings-panel.png" alt="Settings → Role Routing: role cards grouped by provider" width="820">
 </p>
@@ -226,8 +236,11 @@ The default Agent preset must include control; in the tested environment, `stand
 |---|---|
 | `/rolegroup doctor` | Diagnose the current bindings and availability; does not accept attachments |
 | `/rolegroup init` | Print the current effective bindings as JSONC (nothing written); does not accept attachments |
+| `/rolegroup stats` | Show local cumulative role-call statistics; does not accept attachments |
 | `/rg <task>` | Inject the delegate-by-role directive (main session); accepts images/files, and task text is optional for attachment-only calls |
 | `/rolegroup work <task>` | Long alias for `/rg`; accepts the same attachments |
+
+`/rolegroup stats` and the settings statistics tab read the same in-memory statistics; the command does not reread `stats.json`.
 
 After installing, run `/rolegroup doctor` first. Healthy primary routes need no changes. A report that a built-in fallback is in use means the role works but is degraded; decide whether rebinding it in the panel is worthwhile. If a route is invalid or a role is pruned, open Settings → Role Routing and fix the binding.
 

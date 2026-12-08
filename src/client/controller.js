@@ -9,6 +9,7 @@
 // @module dsh-rolegroup/client-controller
 
 import { DEFAULT_ROLES, TOOL_NAME_RE } from '../../lib/roles.js'
+import { projectStatsView } from './stats-view.js'
 
 /** 可经 editRole 文本编辑的字段（toolName 走专门的重命名路径）。v0.5：readonly 已移除。 */
 const TEXT_FIELDS = ['provider', 'model', 'reasoningEffort', 'persona', 'summary']
@@ -139,6 +140,17 @@ export class RolegroupCardController {
     this.saveGeneration = 0
     this.catalogGeneration = 0
     this.disposed = false
+    // 统计状态独立于 drafts/scope mutation；Map 不进入配置保存。
+    this.statsByName = new Map()
+    this.statsStatus = 'idle'
+    this.statsError = null
+    this.statsEpoch = null
+    this.statsEffectiveRoutes = []
+    this.statsUpdatedAt = null
+    this.statsReader = undefined
+    this.statsGeneration = 0
+    this.statsActive = false
+    this.statsScopeRevision = this.scope.getSnapshot().revision
     this.store = createSnapshotStore(() => this.projection(), () => {
       // catalog 懒加载：卡片展开（组件首次订阅）且 idle 时才拉取
       if (this.catalogStatus === 'idle') this.loadCatalog()
@@ -159,6 +171,8 @@ export class RolegroupCardController {
       restoreOfficial: () => this.restoreOfficial(),
       retryCatalog: () => this.retryCatalog(),
       fillUnavailableRoutes: () => this.fillUnavailableRoutes(),
+      setStatsActive: (active) => this.setStatsActive(active),
+      refreshStats: () => this.refreshStats(),
     }
   }
 
@@ -167,6 +181,8 @@ export class RolegroupCardController {
     this.disposed = true
     this.saveGeneration += 1
     this.catalogGeneration += 1
+    this.statsGeneration += 1
+    this.statsActive = false
     this.unsubscribeScope?.()
     this.store.clear()
   }
@@ -284,8 +300,84 @@ export class RolegroupCardController {
     this.store.publish()
   }
 
+  setStatsChannel(reader) {
+    if (this.disposed) return
+    this.statsReader = reader
+    this.statsStatus = 'ready'
+    this.statsError = null
+    this.publish()
+    if (this.statsActive) void this.refreshStats()
+  }
+
+  setStatsChannelUnavailable(code, message = code) {
+    if (this.disposed) return
+    this.statsGeneration += 1
+    this.statsReader = undefined
+    this.statsStatus = 'unavailable'
+    this.statsError = Object.freeze({ code, message })
+    this.publish()
+  }
+
+  setStatsActive(active) {
+    if (this.disposed) return
+    const next = active === true
+    const changed = next !== this.statsActive
+    this.statsActive = next
+    if (!next && changed) this.statsGeneration += 1
+    this.publish()
+    if (next && changed) void this.refreshStats()
+  }
+
+  async refreshStats() {
+    if (this.disposed || !this.statsActive) return
+    const generation = ++this.statsGeneration
+    const reader = this.statsReader
+    if (reader === undefined) {
+      if (this.statsStatus !== 'unavailable') {
+        this.statsStatus = 'unavailable'
+        this.statsError = Object.freeze({ code: 'channel-unavailable', message: 'stats channel unavailable' })
+      }
+      this.publish()
+      return
+    }
+    this.statsStatus = 'loading'
+    this.statsError = null
+    this.publish()
+    try {
+      const response = await reader()
+      if (generation !== this.statsGeneration || this.disposed || !this.statsActive) return
+      if (response?.ok === true && response.value !== null && typeof response.value === 'object') {
+        const payload = response.value
+        this.statsByName = new Map((Array.isArray(payload.roles) ? payload.roles : []).map((role) => [role.toolName, role]))
+        this.statsEpoch = payload.statsEpoch ?? null
+        this.statsEffectiveRoutes = Array.isArray(payload.effectiveRoutes) ? [...payload.effectiveRoutes] : []
+        this.statsUpdatedAt = payload.updatedAt ?? null
+        this.statsStatus = 'ready'
+        this.statsError = null
+      } else {
+        const error = response?.error ?? { code: 'read-error', message: 'stats read failed' }
+        this.statsStatus = 'error'
+        this.statsError = Object.freeze({
+          code: error?.code ?? 'read-error',
+          message: error?.message ?? String(error),
+        })
+      }
+    } catch (error) {
+      if (generation !== this.statsGeneration || this.disposed || !this.statsActive) return
+      this.statsStatus = 'error'
+      this.statsError = Object.freeze({
+        code: error?.code ?? 'read-error',
+        message: error?.message ?? String(error),
+      })
+    }
+    this.publish()
+  }
+
   onScopeChange() {
     if (this.disposed) return
+    const scopeRevision = this.scope.getSnapshot().revision
+    const scopeChanged = scopeRevision !== this.statsScopeRevision
+    this.statsScopeRevision = scopeRevision
     // 外部（他处保存/热重载）推进了 revision：草稿与新生效值一致则静默收编，否则置冲突（对齐 C8）
     if (!this.saving && this.drafts !== undefined && this.scope.getSnapshot().revision !== this.draftRevision) {
       this.succeeded = false
@@ -298,6 +390,7 @@ export class RolegroupCardController {
     }
     this.lastTakeover = this.isTakeover()
     this.repairSelection()
+    if (scopeChanged && this.statsActive) void this.refreshStats()
     this.publish()
   }
 
@@ -683,6 +776,22 @@ export class RolegroupCardController {
       /** provider 未注册的行（catalog 就绪才计算）。 */
       routeGaps: this.routeGapsOf(this.drafts !== undefined ? this.draftRows() : rows),
       basePresent: Array.isArray(snapshot.base?.roles),
+      stats: Object.freeze({
+        status: this.statsStatus,
+        error: this.statsError,
+        active: this.statsActive,
+        epoch: this.statsEpoch,
+        view: projectStatsView({
+          effectiveRows: this.effectiveRows(),
+          statsPayload: {
+            version: 1,
+            statsEpoch: this.statsEpoch,
+            updatedAt: this.statsUpdatedAt,
+            roles: [...this.statsByName.values()],
+            effectiveRoutes: this.statsEffectiveRoutes,
+          },
+        }),
+      }),
     }
   }
 }

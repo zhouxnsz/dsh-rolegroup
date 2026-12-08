@@ -10,11 +10,12 @@
 // node 可导入性红线：tests 会 import 本模块并直接调用 apply，而 node 解析不了 JSX——
 // 故 card.jsx 只能经**动态 import** 藏在 inject 回调内加载（node 测试不触发该回调）。
 //
-// 命名空间常量**就地写死**：client 包不得依赖 host 包（官方注释明说），
-// 值必须与 host 侧条目 id / 命名空间逐字一致。
+// settings 命名空间就地写死并与 host 条目 id 一致；统计 Remote 端点则只从共享纯契约导入，
+// 不在 client 另写 service/namespace/result 字面量。
 
 import { RolegroupCardController } from './controller.js'
 import { zh, en } from './locales.js'
+import { createStatsRemoteContribution } from '../../lib/stats-contract.js'
 
 /** settings 命名空间 === host Loader 条目 id（`lib/config.js` 的 ROLEGROUP_ENTRY_ID）。 */
 const ROLEGROUP_CLIENT_NS = 'dsh-rolegroup'
@@ -22,6 +23,48 @@ const ROLEGROUP_CLIENT_NS = 'dsh-rolegroup'
 // inject 是**服务名**（cordis fiber 级）——包名图边在 package.json 的 `dsh.client.inject` 里，两者语义不同。
 // remote.session 供 controller 拉 modelCatalog；configForms 是 0.1.7 的 settings 客户端基线服务。
 export const inject = ['slots', 'locale', 'remote', 'remote.session', 'configForms']
+
+/** 正式统计 Remote 的独立 effect；mount 失败只写 stats 状态，不在 mount 后自动读取。 */
+export function installStatsClient(ctx, controller) {
+  let cancelled = false
+  let disposeMount
+  const unavailable = (error, fallbackCode) => {
+    controller.setStatsChannelUnavailable(
+      error?.code ?? fallbackCode,
+      error?.message ?? String(error),
+    )
+  }
+
+  if (typeof ctx.remote?.$mount !== 'function') {
+    unavailable({ code: 'mount-unavailable', message: 'remote.$mount unavailable' }, 'mount-unavailable')
+    return () => { cancelled = true }
+  }
+
+  Promise.resolve().then(async () => {
+    try {
+      disposeMount = await ctx.remote.$mount(createStatsRemoteContribution())
+      if (cancelled) {
+        await disposeMount?.()
+        return
+      }
+      // cordis 点路径是 required-service 依赖：静态 inject 自己 mount 的命名空间会自等。
+      // 永久使用文档化 API ctx.get('remote.<ns>')，不要退回 ctx.remote[ns] 白名单访问。
+      controller.setStatsChannel(() => ctx.get('remote.rolegroupStats')?.read())
+    } catch (error) {
+      if (!cancelled) unavailable(error, 'mount-failed')
+    }
+  }).catch((error) => {
+    if (!cancelled) unavailable(error, 'mount-failed')
+  })
+
+  return () => {
+    cancelled = true
+    try {
+      const pending = disposeMount?.()
+      if (pending && typeof pending.then === 'function') pending.catch(() => undefined)
+    } catch { /* mount 已回收 */ }
+  }
+}
 
 /** @param {any} ctx client 侧 cordis ctx */
 export function apply(ctx) {
@@ -59,6 +102,8 @@ export function apply(ctx) {
   }, 'dsh-rolegroup: settings nav icon')
   // scope 面与旧 settings 作用域同形（getSnapshot/subscribe/mutate/unset），controller 逻辑零改动。
   const controller = new RolegroupCardController(ctx.configForms.get(ROLEGROUP_CLIENT_NS), ctx)
+  // 独立 effect：mount/read 失败不得回收 settings.section 或配置保存。
+  ctx.effect(() => installStatsClient(ctx, controller), 'dsh-rolegroup: stats remote')
   // 注册为**设置页的一个 section**（`settings.section`；官方 models / agent-presets、第三方皮肤中心 / PET 同款），
   // 而**不是**插件页的 `plugins.item` 卡片。2026-10-15 用户拍板，理由两条：
   //   ① 角色表是**功能级配置**，放设置页（有自己的导航项）比塞进插件列表更像它该在的地方；

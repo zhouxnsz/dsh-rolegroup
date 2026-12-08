@@ -5994,8 +5994,9 @@ await okAsync('client-locales: 词典 zh/en parity，card/cards 每个静态 t()
   assert.deepEqual(Object.keys(en).sort(), Object.keys(zh).sort(), 'zh/en 词典 key 集必须 parity')
   const card = readFileSync(fileURLToPath(new URL('../src/client/card.jsx', import.meta.url)), 'utf8')
   const cards = readFileSync(fileURLToPath(new URL('../src/client/views/cards.jsx', import.meta.url)), 'utf8')
-  // 卡片文案拆到 cards.jsx；词典检查必须随组件边界扩展，不能只查页壳。
-  const keys = [...`${card}\n${cards}`.matchAll(/(?:^|[^\w.])t\(\s*'([A-Za-z][\w]*)'/g)].map((m) => m[1])
+  const stats = readFileSync(fileURLToPath(new URL('../src/client/views/stats.jsx', import.meta.url)), 'utf8')
+  // 卡片/统计文案拆到 views/；词典检查必须随组件边界扩展，不能只查页壳。
+  const keys = [...`${card}\n${cards}\n${stats}`.matchAll(/(?:^|[^\w.])t\(\s*'([A-Za-z][\w]*)'/g)].map((m) => m[1])
   assert.ok(keys.length > 0, 'card/cards 必须经 t() 读取文案')
   for (const key of new Set(keys)) {
     assert.ok(Object.hasOwn(zh, key), `card.jsx 的 t('${key}') 缺 zh 词条`)
@@ -6007,7 +6008,7 @@ await okAsync('client-locales: 反向锁——词典不得新增死键（静态�
   // 静态正则扫不到动态 t()：t(tag.key)（rowTags）、t(ERROR_KEYS[field])、t(cond ? 'a' : 'b')。
   // 这些 key 与「被测试当负向断言/parity 清单引用而保留」的 key 一并豁免；豁免之外新增的死键会红。
   const { zh } = await import(new URL('../src/client/locales.js', import.meta.url))
-  const src = ['src/client/card.jsx', 'src/client/views/cards.jsx', 'src/client/ui.jsx']
+  const src = ['src/client/card.jsx', 'src/client/views/cards.jsx', 'src/client/views/stats.jsx', 'src/client/ui.jsx']
     .map((f) => readFileSync(fileURLToPath(new URL(`../${f}`, import.meta.url)), 'utf8')).join('\n')
   const used = new Set([...src.matchAll(/(?:^|[^\w.])t\(\s*'([A-Za-z][\w]*)'/g)].map((m) => m[1]))
   const exempt = new Set([
@@ -6454,7 +6455,7 @@ const renderBaseProjection = {
 function renderRoleCard(projection, dict = renderZh) {
   const calls = []
   const actions = {}
-  for (const name of ['selectRole', 'editRole', 'addRole', 'removeRole', 'save', 'discard', 'restoreOfficial', 'retryCatalog', 'fillUnavailableRoutes']) {
+  for (const name of ['selectRole', 'editRole', 'addRole', 'removeRole', 'save', 'discard', 'restoreOfficial', 'retryCatalog', 'fillUnavailableRoutes', 'setStatsActive', 'refreshStats']) {
     actions[name] = (...args) => { calls.push([name, ...args]) }
   }
   beginRenderHooks(projection)
@@ -7285,8 +7286,8 @@ await okAsync('client-index 门控时序：未 serve 不注册、serve 后 slots
   assert.ok(idxSrc.includes("name: 'settings.section.icon'"), 'icon 须注册进 settings.section.icon 槽位')
   assert.ok(idxSrc.includes("ctx.slots.inject('settings.section.icon'"), 'icon 必须等槽位声明后再注册（直接 register 会 throw）')
   assert.ok(/id:\s*'rolegroup'/.test(idxSrc), "icon 的 registration id 必须等于目标 section 的 id")
-  // ⑤ ctx.effect 恰 3 次（词典 + 导航图标注册 + whileServed 门控），标签可辨
-  assert.equal(calls.effect.length, 3, 'ctx.effect 须被调用恰好 3 次（词典 + 导航图标注册 + whileServed 门控）')
+  // ⑤ ctx.effect 恰 4 次（词典 + 导航图标 + 独立 stats Remote + whileServed 门控），标签可辨
+  assert.equal(calls.effect.length, 4, 'ctx.effect 须被调用恰好 4 次（词典 + 导航图标 + stats Remote + whileServed 门控）')
   assert.ok(calls.localeRegister.length >= 1, '词典必须注册')
   await flushMicrotasks() // 等 icon effect 的失败分支落定再撤桩
   globalThis.__dshRgStubImport = prevLoader
@@ -8057,6 +8058,667 @@ await okAsync('stats T1b/AC-20：signal、getter 缺席/抛错与附件自拒均
   assert.equal(withAttachment.kind, 'error')
   assert.ok(withAttachment.text.startsWith('/rolegroup：该子命令不接受附件；只有 work 可携带图片或文件。'))
   assert.equal(reads, 0, '附件自拒不得读取 stats payload')
+})
+
+// --- role usage stats 0.16.0 / T2：src-json contract、host/client Remote 离线验收 ---
+const statsContract = await import('../lib/stats-contract.js')
+const statsRemote = await import('../lib/stats-remote.js')
+const {
+  STATS_REMOTE_ENDPOINT,
+  STATS_REMOTE_ENDPOINT_ID,
+  STATS_REMOTE_METHOD,
+  STATS_REMOTE_NAMESPACE,
+  STATS_REMOTE_PACKAGE,
+  STATS_SERVICE_KEY,
+  createStatsDescriptor,
+  createStatsHostContribution,
+  createStatsRemoteContribution,
+} = statsContract
+const statsReadBase = makeStatsViewFixture().statsPayload
+const STATS_READ_PAYLOAD = {
+  ...statsReadBase,
+  roles: statsReadBase.roles.map((role, index) => (index === 0
+    ? { ...role, failureCodes: [{ code: 'TIMEOUT', count: 1 }, { code: 'IO_ERROR', count: 1 }] }
+    : role)),
+}
+
+await okAsync('stats T2/AC-23/24：共享 src-json descriptor 深值恒等、冻结且 fixture 全形状', async () => {
+  assert.equal(STATS_REMOTE_PACKAGE, 'dsh-rolegroup')
+  assert.equal(STATS_SERVICE_KEY, 'rolegroupStats')
+  assert.equal(STATS_REMOTE_NAMESPACE, 'rolegroupStats')
+  assert.equal(STATS_REMOTE_METHOD, 'read')
+  assert.equal(STATS_REMOTE_ENDPOINT, 'rolegroupStats/read')
+  assert.equal(STATS_REMOTE_ENDPOINT_ID, 'dsh-rolegroup#rolegroupStats/read')
+  const descriptor = createStatsDescriptor()
+  assert.deepEqual(descriptor, {
+    id: STATS_REMOTE_ENDPOINT_ID,
+    service: STATS_SERVICE_KEY,
+    namespace: STATS_REMOTE_NAMESPACE,
+    method: 'read',
+    invocation: { kind: 'direct' },
+    parameters: [],
+    result: { mode: 'src-json' },
+  })
+  const host = createStatsHostContribution()
+  const remote = createStatsRemoteContribution()
+  assert.deepEqual(remote, { package: STATS_REMOTE_PACKAGE, descriptors: [descriptor] })
+  assert.equal(host.face, 'host')
+  assert.deepEqual(host.schemas, [])
+  assert.deepEqual(host.model, { services: [], events: [], objects: [] })
+  assert.deepEqual(host.invocations, remote.descriptors)
+  assert.equal(host.invocations[0], remote.descriptors[0], 'host/client 必须共享同一个冻结 descriptor')
+  for (const value of [descriptor, descriptor.invocation, descriptor.parameters, descriptor.result, host, host.invocations, remote, remote.descriptors]) {
+    assert.ok(Object.isFrozen(value), 'descriptor/contribution 及其集合必须冻结')
+  }
+  assert.ok(STATS_READ_PAYLOAD.roles.length >= 1)
+  assert.ok(STATS_READ_PAYLOAD.roles[0].failureCodes.length >= 2)
+  assert.deepEqual(new Set(STATS_READ_PAYLOAD.roles[0].routes.map((route) => route.kind)), new Set(['primary', 'fallback', 'unknown']))
+  for (const key of ['version', 'statsEpoch', 'updatedAt', 'roles', 'effectiveRoutes', 'persistence']) assert.ok(Object.hasOwn(STATS_READ_PAYLOAD, key))
+
+  const contractSrc = readFileSync(fileURLToPath(new URL('../lib/stats-contract.js', import.meta.url)), 'utf8')
+  const remoteSrc = readFileSync(fileURLToPath(new URL('../lib/stats-remote.js', import.meta.url)), 'utf8')
+  const clientSrc = readFileSync(fileURLToPath(new URL('../src/client/index.js', import.meta.url)), 'utf8')
+  const bundle = readFileSync(fileURLToPath(new URL('../lib/client.js', import.meta.url)), 'utf8')
+  for (const [name, text] of Object.entries({ contractSrc, remoteSrc, clientSrc, bundle })) {
+    assert.ok(!text.includes('createTypertRemoteInfo'), `${name} 禁用 createTypertRemoteInfo`)
+    assert.ok(!/mode:\s*['"]strict['"]/.test(text), `${name} 禁用 strict result`)
+    assert.ok(!/from\s+['"]zod['"]|require\(['"]zod['"]\)/.test(text), `${name} 禁用 zod`)
+  }
+  assert.equal(contractSrc.match(/'rolegroupStats\/read'/g)?.length, 1, '正式 endpoint 字面量只能出现一次')
+  assert.ok(remoteSrc.includes("resolveDeploymentModule(ctx, '@deepseek-ai/dsh-typert-protocol')"))
+})
+
+await okAsync('stats T2/AC-25：TypertRemoteService 真子类与零参完整 payload read', async () => {
+  class FakeTypertRemoteService {
+    constructor(ctx, serviceKey) {
+      this.ctx = ctx
+      this.name = serviceKey
+      this.typertRemote = Object.freeze({ service: this, serviceKey, namespace: serviceKey })
+    }
+  }
+  const ctx = {
+    get: (name) => (name === 'loader' ? {
+      import: async (specifier) => (specifier === '@deepseek-ai/dsh-typert-protocol'
+        ? { TypertRemoteService: FakeTypertRemoteService }
+        : undefined),
+      entries: () => [],
+    } : undefined),
+  }
+  const ServiceClass = await statsRemote.createStatsRemoteServiceClass(ctx)
+  const service = new ServiceClass(ctx, () => STATS_READ_PAYLOAD)
+  assert.ok(service instanceof FakeTypertRemoteService)
+  assert.equal(service.typertRemote.serviceKey, STATS_SERVICE_KEY)
+  assert.equal(service.typertRemote.namespace, STATS_REMOTE_NAMESPACE)
+  assert.deepEqual(service.read(), STATS_READ_PAYLOAD)
+})
+
+await okAsync('stats T2/AC-26：typert/protocol/register 失败降级与重复装卸', async () => {
+  class FakeBase {
+    constructor(ctx, serviceKey) {
+      this.name = serviceKey
+      this.typertRemote = { serviceKey, namespace: serviceKey }
+    }
+  }
+  const makeCtx = ({ typert = true, protocol = true, registerThrow = false } = {}) => {
+    const warnings = []
+    const active = new Map()
+    const contributions = []
+    const cleanups = []
+    const registry = {
+      register: (contribution) => {
+        contributions.push(contribution)
+        if (registerThrow) throw new Error('register exploded')
+        for (const invocation of contribution.invocations) active.set(invocation.id, invocation)
+        let disposed = false
+        return () => {
+          if (disposed) return
+          disposed = true
+          for (const invocation of contribution.invocations) active.delete(invocation.id)
+        }
+      },
+    }
+    const ctx = {
+      logger: { warn: (message) => warnings.push(message) },
+      get: (name) => {
+        if (name === 'typert') return typert ? registry : undefined
+        if (name === 'loader') return {
+          import: async (specifier) => (protocol && specifier === '@deepseek-ai/dsh-typert-protocol'
+            ? { TypertRemoteService: FakeBase }
+            : undefined),
+          entries: () => [],
+        }
+        return undefined
+      },
+      effect: (fn) => { const cleanup = fn(); cleanups.push(cleanup); return cleanup },
+    }
+    return { ctx, warnings, active, contributions, cleanups }
+  }
+
+  const absent = makeCtx({ typert: false })
+  assert.equal(await statsRemote.installStatsRemote(absent.ctx, () => STATS_READ_PAYLOAD), undefined)
+  assert.ok(absent.warnings.some((message) => message.includes('typert') && message.includes('不可用')))
+  const noProtocol = makeCtx({ protocol: false })
+  assert.equal(await statsRemote.installStatsRemote(noProtocol.ctx, () => STATS_READ_PAYLOAD), undefined)
+  assert.ok(noProtocol.warnings.some((message) => message.includes('TypertRemoteService')))
+  const thrown = makeCtx({ registerThrow: true })
+  assert.equal(await statsRemote.installStatsRemote(thrown.ctx, () => STATS_READ_PAYLOAD), undefined)
+  assert.ok(thrown.warnings.some((message) => message.includes('register exploded')))
+  assert.equal(thrown.active.size, 0)
+
+  const normal = makeCtx()
+  const first = await statsRemote.installStatsRemote(normal.ctx, () => STATS_READ_PAYLOAD)
+  assert.equal(typeof first, 'function')
+  assert.deepEqual([...normal.active.keys()], ['dsh-rolegroup#rolegroupStats/read'])
+  await first()
+  assert.equal(normal.active.size, 0)
+  const second = await statsRemote.installStatsRemote(normal.ctx, () => STATS_READ_PAYLOAD)
+  assert.equal(typeof second, 'function')
+  assert.equal(normal.active.size, 1, '卸载后重装不得冲突')
+  await second()
+  assert.equal(normal.active.size, 0)
+
+  const tmp = await mkdtemp(join(tmpdir(), 'dsh-rg-stats-remote-failure-'))
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = tmp
+  try {
+    const defs = []
+    const baseLoader = makeContractLoader()
+    const loader = {
+      ...baseLoader,
+      import: async (specifier) => (specifier === '@deepseek-ai/dsh-typert-protocol'
+        ? { TypertRemoteService: FakeBase }
+        : baseLoader.import(specifier)),
+    }
+    const fake = makeFakeCtx({
+      services: {
+        commands: statsCommandsService(defs),
+        loader,
+        typert: { register: () => { throw new Error('register exploded') } },
+      },
+    })
+    await assert.doesNotReject(apply(fake.ctx, { debounceMs: 1, maxWaitMs: 5, statsDebounceMs: 1 }))
+    const listener = fake.calls.on.find((call) => call.event === 'tools/result')?.cb
+    listener(statsExec('coder'), statsSuccess())
+    const command = defs.find((definition) => definition.name === 'rolegroup')
+    const result = await command.handler({ rawInput: 'stats' })
+    assert.equal(result.kind, 'success', result.text)
+    assert.ok(result.text.includes('coder：1 次'))
+    assert.ok(fake.logs.warn.some((message) => message.includes('register exploded')))
+    await Promise.all(fake.calls.effectCleanups.filter((fn) => typeof fn === 'function').map((fn) => fn()))
+  } finally {
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
+  }
+})
+
+await okAsync('stats T2/AC-27：正式 client mount，失败不拖垮 section/配置动作', async () => {
+  const clientModule = await import(new URL('../src/client/index.js', import.meta.url))
+  assert.equal(typeof clientModule.installStatsClient, 'function')
+  const makeScope = () => ({
+    getSnapshot: () => ({ status: 'ready', value: { enabled: true, roles: [] }, revision: 0, writable: true, base: { roles: [] } }),
+    subscribe: () => () => {},
+    mutate: async () => {},
+  })
+  const realPayload = {
+    ...createEmptyStats('2026-12-08T11:00:00.000Z'),
+    effectiveRoutes: [],
+    persistence: { load: 'missing', path: '/example/stats.json', lastWriteError: null },
+  }
+
+  let reads = 0
+  let mounted
+  let mountDisposed = false
+  // 永久访问模式：ctx.get('remote.rolegroupStats')；不得退回 ctx.remote[ns]。
+  const namespace = { read: async () => { reads += 1; return { ok: true, value: realPayload } } }
+  const controller = new RolegroupCardController(makeScope(), {})
+  const cleanup = clientModule.installStatsClient({
+    remote: {
+      $mount: async (contribution) => { mounted = contribution; return () => { mountDisposed = true } },
+    },
+    get: (name) => (name === 'remote.rolegroupStats' ? namespace : undefined),
+  }, controller)
+  await flushMicrotasks()
+  assert.equal(reads, 0, 'mount 后不自动读；进入统计 tab 才读')
+  assert.equal(mounted.descriptors.length, 1)
+  controller.setStatsActive(true)
+  await flushMicrotasks()
+  assert.equal(reads, 1)
+  assert.equal(controller.statsEpoch, realPayload.statsEpoch)
+  cleanup()
+  assert.equal(mountDisposed, true)
+
+  const missingController = new RolegroupCardController(makeScope(), {})
+  clientModule.installStatsClient({ remote: {} }, missingController)
+  assert.equal(missingController.projection().stats.status, 'unavailable')
+  assert.equal(missingController.projection().stats.error.code, 'mount-unavailable')
+
+  const rejectingController = new RolegroupCardController(makeScope(), {})
+  const mountError = new Error('mount rejected')
+  mountError.code = 'mount-rejected'
+  clientModule.installStatsClient({ remote: { $mount: async () => { throw mountError } } }, rejectingController)
+  await flushMicrotasks()
+  assert.equal(rejectingController.projection().stats.status, 'unavailable')
+  assert.equal(rejectingController.projection().stats.error.code, 'mount-rejected')
+  rejectingController.addRole()
+  assert.equal(rejectingController.projection().hasDrafts, true, 'mount reject 后配置动作仍可用')
+
+  const sectionDisposer = () => {}
+  let whileServedCalls = 0
+  let sectionEffectFailed = false
+  const fakeCtx = {
+    remote: { $mount: async () => { throw mountError } },
+    locale: { bind: () => () => '', register: () => {} },
+    effect: (fn) => {
+      try {
+        const result = fn()
+        if (result && typeof result.then === 'function') result.catch(() => { sectionEffectFailed = true })
+        return result
+      } catch { sectionEffectFailed = true; return undefined }
+    },
+    configForms: {
+      get: () => makeScope(),
+      whileServed: () => { whileServedCalls += 1; return sectionDisposer },
+    },
+    slots: { inject: () => sectionDisposer, register: () => sectionDisposer },
+  }
+  const previousStub = globalThis.__dshRgStubImport
+  globalThis.__dshRgStubImport = () => Promise.reject(new Error('node: no react'))
+  clientModule.apply(fakeCtx)
+  await flushMicrotasks()
+  globalThis.__dshRgStubImport = previousStub
+  assert.equal(whileServedCalls, 1)
+  assert.equal(sectionEffectFailed, false, 'mount reject 不得让 settings.section 所在 effect 进入 rejected/回收态')
+  assert.equal(typeof sectionDisposer, 'function', 'settings.section 注册清理仍保留')
+  assert.ok(fakeCtx.remote.$mount)
+
+  const clientSrc = readFileSync(fileURLToPath(new URL('../src/client/index.js', import.meta.url)), 'utf8')
+  assert.ok(clientSrc.includes("ctx.effect(() => installStatsClient(ctx, controller)"))
+  assert.ok(clientSrc.includes("catch"), '独立 mount effect 必须有 catch 兜底')
+  controller.dispose()
+  missingController.dispose()
+  rejectingController.dispose()
+})
+
+// --- role usage stats 0.16.0 / T3a：client 状态机、统计 tab 与构建产物 ---
+const { formatStatsDate, formatStatsTimestamp, projectStatsView } = await import('../src/client/stats-view.js')
+
+function statsViewRole(partial) {
+  return {
+    toolName: partial.toolName,
+    total: 0,
+    succeeded: 0,
+    trueFailures: 0,
+    uncodedFailures: 0,
+    cancelled: 0,
+    cancelByCode: { ABORTED: 0, ABORTED_BEFORE_DISPATCH: 0 },
+    nestedAttempts: 0,
+    unknownTools: 0,
+    degraded: 0,
+    failureCodes: [],
+    routes: [],
+    firstCountedAt: null,
+    lastUsedAt: null,
+    ...partial,
+  }
+}
+
+function makeStatsViewFixture() {
+  const effectiveRows = [
+    { toolName: 'coder', provider: 'kimi-coding', model: 'k3.1-pro' },
+    { toolName: 'analyst', provider: 'qwen-token-plan-cn', model: 'qwen4-max' },
+    { toolName: 'fallback', provider: 'deepseek-official', model: 'deepseek-flash' },
+  ]
+  const statsPayload = {
+    version: 1,
+    statsEpoch: STATS_EPOCH,
+    updatedAt: STATS_T3,
+    roles: [
+      statsViewRole({
+        toolName: 'coder', total: 5, trueFailures: 2, cancelled: 1, nestedAttempts: 1, unknownTools: 1,
+        degraded: 1, failureCodes: [{ code: 'TIMEOUT', count: 2 }],
+        routes: [
+          { kind: 'primary', provider: 'kimi-coding', model: 'k3.1-pro', count: 2 },
+          { kind: 'fallback', provider: 'deepseek-account', model: 'deepseek-flash', primary: 'kimi-coding/k3.1-pro', count: 1 },
+          { kind: 'unknown', reason: 'unmapped', count: 2 },
+        ],
+        firstCountedAt: STATS_T1, lastUsedAt: STATS_T2,
+      }),
+      statsViewRole({
+        toolName: 'analyst', total: 2, succeeded: 2, degraded: 2,
+        routes: [{ kind: 'fallback', provider: 'deepseek-account', model: 'deepseek-flash', primary: 'qwen-token-plan-cn/qwen4-max', count: 2 }],
+        firstCountedAt: STATS_T2, lastUsedAt: STATS_T3,
+      }),
+      statsViewRole({
+        toolName: 'removed_role', total: 1, trueFailures: 1, uncodedFailures: 1,
+        routes: [{ kind: 'unknown', reason: 'unmapped', count: 1 }],
+        firstCountedAt: STATS_T1, lastUsedAt: STATS_T1,
+      }),
+    ],
+    effectiveRoutes: [
+      { toolName: 'coder', kind: 'primary', provider: 'kimi-coding', model: 'k3.1-pro' },
+      { toolName: 'analyst', kind: 'fallback', provider: 'deepseek-account', model: 'deepseek-flash', primary: 'qwen-token-plan-cn/qwen4-max' },
+    ],
+    persistence: { load: 'ok', path: '/example/stats.json', lastWriteError: null },
+  }
+  return { effectiveRows, statsPayload }
+}
+
+function statsProjectionForRender(status = 'ready', error = null) {
+  const fixture = makeStatsViewFixture()
+  return {
+    ...makeRenderProjection(),
+    stats: {
+      status,
+      error,
+      active: true,
+      epoch: STATS_EPOCH,
+      view: projectStatsView(fixture),
+    },
+  }
+}
+
+await okAsync('stats T3a/AC-31/39：双 button tab、panel 关系、左右键与刷新 aria', async () => {
+  const projection = statsProjectionForRender()
+  let rendered = renderRoleCard(projection)
+  let tabs = rendered.nodes.filter((node) => node.props?.role === 'tab')
+  assert.equal(tabs.length, 2)
+  const tablist = rendered.nodes.find((node) => node.props?.role === 'tablist')
+  assert.equal(tablist.props['aria-label'], renderZh.statsTablistAria)
+  let configTab = tabs.find((node) => node.props.id === 'dsh-rg-tab-config')
+  let statsTab = tabs.find((node) => node.props.id === 'dsh-rg-tab-stats')
+  assert.equal(configTab.type, 'button')
+  assert.equal(statsTab.type, 'button')
+  assert.equal(configTab.props['aria-selected'], 'true')
+  assert.equal(statsTab.props['aria-selected'], 'false')
+  assert.equal(configTab.props.tabIndex, 0)
+  assert.equal(statsTab.props.tabIndex, -1)
+  assert.ok(rendered.nodes.some((node) => node.props?.role === 'tabpanel'
+    && node.props.id === configTab.props['aria-controls'] && node.props['aria-labelledby'] === configTab.props.id))
+
+  statsTab.props.onClick()
+  assert.deepEqual(rendered.calls, [['setStatsActive', true]])
+  rendered = renderRoleCard(projection)
+  statsTab = rendered.nodes.find((node) => node.props.id === 'dsh-rg-tab-stats')
+  assert.equal(statsTab.props['aria-selected'], 'true')
+  assert.equal(statsTab.props.tabIndex, 0)
+  const panel = rendered.nodes.find((node) => node.props?.role === 'tabpanel')
+  assert.equal(panel.props.id, 'dsh-rg-panel-stats')
+  assert.equal(statsTab.props['aria-controls'], panel.props.id, 'tab aria-controls 必须指向实际 panel')
+  assert.equal(panel.props['aria-labelledby'], 'dsh-rg-tab-stats')
+  const statsPanel = rendered.nodes.find((node) => node.props?.className === 'dsh-rg-statsPanel')
+  assert.ok(statsPanel, '统计 panel 组件必须实际展开')
+  assert.ok(renderedTextOf(statsPanel).includes(renderZh.statsTotal), renderedTextOf(statsPanel))
+
+  statsTab.props.onKeyDown({ key: 'ArrowLeft', preventDefault() {} })
+  rendered = renderRoleCard(projection)
+  configTab = rendered.nodes.find((node) => node.props.id === 'dsh-rg-tab-config')
+  assert.equal(configTab.props['aria-selected'], 'true')
+  configTab.props.onKeyDown({ key: 'ArrowRight', preventDefault() {} })
+  rendered = renderRoleCard(projection)
+  statsTab = rendered.nodes.find((node) => node.props.id === 'dsh-rg-tab-stats')
+  assert.equal(statsTab.props['aria-selected'], 'true')
+
+  const refresh = rendered.nodes.find((node) => node.props?.['aria-label'] === renderZh.statsRefreshAria)
+  assert.ok(refresh)
+  refresh.props.onClick()
+  assert.ok(rendered.calls.some((call) => call[0] === 'refreshStats'))
+  projection.stats = { ...projection.stats, status: 'loading' }
+  rendered = renderRoleCard(projection)
+  const loading = rendered.nodes.find((node) => node.props?.['aria-label'] === renderZh.statsRefreshAria)
+  assert.equal(loading.props['aria-busy'], 'true')
+  assert.equal(loading.props.disabled, true)
+  assert.ok(collectRenderedText(loading).join('').includes(renderZh.statsRefreshing))
+})
+
+await okAsync('stats T3a/AC-32/33：配置草稿/保存条不受切 tab 影响，详情无 tab 且返回 config', async () => {
+  const projection = statsProjectionForRender()
+  Object.assign(projection, { dirty: true, hasDrafts: true, dirtyRoleCount: 2, saveFeedback: 'dirty' })
+  projection.rows[0].summary = 'draft survives tabs'
+  let rendered = renderRoleCard(projection)
+  assert.ok(rendered.nodes.some((node) => node.props?.['data-savebar']))
+  assert.ok(rendered.nodes.some((node) => node.props?.['data-role-card']))
+  assert.ok(renderedTextOf(rendered.tree).includes(renderZh.aboutHeading))
+
+  rendered.nodes.find((node) => node.props.id === 'dsh-rg-tab-stats').props.onClick()
+  rendered = renderRoleCard(projection)
+  assert.equal(rendered.nodes.some((node) => node.props?.['data-savebar']), false, '统计 tab 不显示保存条')
+  assert.equal(projection.dirtyRoleCount, 2)
+  assert.equal(projection.rows[0].summary, 'draft survives tabs')
+  rendered.nodes.find((node) => node.props.id === 'dsh-rg-tab-config').props.onClick()
+  rendered = renderRoleCard(projection)
+  assert.ok(rendered.nodes.some((node) => node.props?.['data-savebar']))
+  assert.equal(projection.rows[0].summary, 'draft survives tabs')
+
+  rendered.nodes.find((node) => node.props?.['data-role-card'] === 'analyst').props.onClick()
+  rendered = renderRoleCard(projection)
+  assert.ok(rendered.nodes.some((node) => node.props?.['data-role-detail'] === 'analyst'))
+  assert.equal(rendered.nodes.some((node) => node.props?.role === 'tablist'), false, '详情不得渲染 tab')
+  assert.ok(renderedTextOf(rendered.tree).includes(renderZh.aboutHeading))
+  rendered.nodes.find((node) => node.props?.['data-back-to-list']).props.onClick()
+  rendered = renderRoleCard(projection)
+  assert.equal(rendered.nodes.some((node) => node.props?.['data-role-detail']), false)
+  assert.equal(rendered.nodes.find((node) => node.props.id === 'dsh-rg-tab-config').props['aria-selected'], 'true')
+})
+
+await okAsync('stats T3a/AC-32：statsByName 不进入 draftRows 或保存 mutation', async () => {
+  const scope = makeFakeScope({ value: { enabled: true, roles: [] }, base: { enabled: true, roles: [] }, user: undefined })
+  const controller = new RolegroupCardController(scope, IDLE_CTX())
+  controller.setStatsChannel(async () => ({
+    ok: true,
+    value: { ...makeStatsViewFixture().statsPayload, statsEpoch: 'STATS_SECRET_SENTINEL' },
+  }))
+  controller.setStatsActive(true)
+  await flushMicrotasks()
+  assert.ok(controller.statsByName.size > 0)
+  controller.editRole('coder', 'summary', 'configuration-only draft')
+  await controller.save()
+  assert.equal(scope.calls.mutate.length, 1)
+  const wire = JSON.stringify(scope.calls.mutate[0].ops)
+  assert.ok(!wire.includes('STATS_SECRET_SENTINEL'))
+  assert.ok(!wire.includes('statsByName') && !wire.includes('effectiveRoutes'))
+  assert.ok(wire.includes('configuration-only draft'), '配置草稿本身仍须正常保存')
+  controller.dispose()
+})
+
+await okAsync('stats T3a/AC-34：进入/revision/手动各拉一次，迟到与离开响应不得覆盖', async () => {
+  const scope = makeFakeScope({ value: { enabled: true, roles: [] }, base: { enabled: true, roles: [] }, user: undefined })
+  const controller = new RolegroupCardController(scope, IDLE_CTX())
+  const pending = []
+  controller.setStatsChannel(() => new Promise((resolve) => { pending.push(resolve) }))
+  controller.setStatsActive(true)
+  assert.equal(pending.length, 1, '首次进入恰好 read 一次')
+  pending[0]({ ok: true, value: { ...makeStatsViewFixture().statsPayload, statsEpoch: 'epoch-A' } })
+  await flushMicrotasks()
+  assert.equal(controller.statsEpoch, 'epoch-A')
+
+  scope.advanceExternal(scope.getSnapshot().value)
+  assert.equal(pending.length, 2, 'active 时 revision 变化必须重拉')
+  controller.refreshStats()
+  assert.equal(pending.length, 3, '手动刷新必须重拉')
+  pending[2]({ ok: true, value: { ...makeStatsViewFixture().statsPayload, statsEpoch: 'epoch-new' } })
+  await flushMicrotasks()
+  assert.equal(controller.statsEpoch, 'epoch-new')
+  pending[1]({ ok: true, value: { ...makeStatsViewFixture().statsPayload, statsEpoch: 'epoch-stale' } })
+  await flushMicrotasks()
+  assert.equal(controller.statsEpoch, 'epoch-new', '迟到 generation 不得覆盖新 snapshot')
+
+  controller.setStatsActive(false)
+  scope.advanceExternal(scope.getSnapshot().value)
+  controller.refreshStats()
+  assert.equal(pending.length, 3, '离开 tab 后 revision/手动动作不得再读')
+  controller.setStatsActive(true)
+  assert.equal(pending.length, 4)
+  controller.setStatsActive(false)
+  pending[3]({ ok: true, value: { ...makeStatsViewFixture().statsPayload, statsEpoch: 'epoch-after-leave' } })
+  await flushMicrotasks()
+  assert.equal(controller.statsEpoch, 'epoch-new', '离开后结算不得 publish')
+  controller.dispose()
+})
+
+await okAsync('stats T3a/AC-35：mount/denied/carrier 三态文案与手动恢复，配置仍可写', async () => {
+  const scope = makeFakeScope({ value: { enabled: true, roles: [] }, base: { enabled: true, roles: [] }, user: undefined })
+  const controller = new RolegroupCardController(scope, IDLE_CTX())
+  let fail = true
+  controller.setStatsChannel(async () => (fail
+    ? { ok: false, error: { code: 'carrierFailure', message: 'offline' } }
+    : { ok: true, value: makeStatsViewFixture().statsPayload }))
+  controller.setStatsActive(true)
+  await flushMicrotasks()
+  assert.equal(controller.projection().stats.status, 'error')
+  assert.equal(controller.projection().stats.error.code, 'carrierFailure')
+  fail = false
+  await controller.refreshStats()
+  assert.equal(controller.projection().stats.status, 'ready')
+
+  const cases = [
+    {
+      stats: { status: 'unavailable', error: { code: 'mount-unavailable', message: 'missing' } },
+      needles: [renderZh.statsChannelUnavailable, renderZh.statsReloadHint],
+    },
+    {
+      stats: { status: 'unavailable', error: { code: 'remote-access/denied', message: 'denied' } },
+      needles: [renderZh.statsDenied, renderZh.statsOwnerOnly],
+    },
+    {
+      stats: { status: 'error', error: { code: 'carrierFailure', message: 'offline' } },
+      needles: [renderZh.statsReadError, 'offline'],
+    },
+  ]
+  for (const item of cases) {
+    const projection = statsProjectionForRender(item.stats.status, item.stats.error)
+    let rendered = renderRoleCard(projection)
+    rendered.nodes.find((node) => node.props.id === 'dsh-rg-tab-stats').props.onClick()
+    rendered = renderRoleCard(projection)
+    const text = renderedTextOf({ props: { children: rendered.nodes } })
+    for (const needle of item.needles) assert.ok(text.includes(needle), `${item.stats.error.code} 缺文案：${needle}`)
+    assert.ok(rendered.nodes.some((node) => node.props?.['aria-label'] === renderZh.statsRefreshAria), '错误态仍可手动刷新')
+  }
+  controller.editRole('coder', 'summary', 'configuration still writable')
+  assert.equal(controller.projection().hasDrafts, true)
+  controller.dispose()
+})
+
+await okAsync('stats T3a/AC-36：四总览精确计算，取消/嵌套/未知不混入真失败', async () => {
+  const view = projectStatsView(makeStatsViewFixture())
+  assert.deepEqual(view.summary, {
+    total: 8,
+    trueFailures: 3,
+    active: 2,
+    current: 3,
+    lastUsedAt: STATS_T3,
+  })
+  assert.equal(view.summary.trueFailures, view.rows.reduce((sum, row) => sum + row.trueFailures, 0))
+  assert.equal(view.summary.total, 8)
+  assert.equal(view.summary.active, 2, 'removed 不计活跃，当前零调用角色不计活跃')
+})
+
+await okAsync('stats T3a/AC-37：角色 join/排序、闲置/移除、当前降级与占比条', async () => {
+  const view = projectStatsView(makeStatsViewFixture())
+  assert.deepEqual(view.rows.map((row) => row.toolName), ['coder', 'analyst', 'removed_role', 'fallback'])
+  const coder = view.rows[0]
+  const analyst = view.rows[1]
+  const removed = view.rows[2]
+  const idle = view.rows[3]
+  assert.equal(coder.currentDegraded, false, '历史 degraded=1 不得冒充当前 primary')
+  assert.equal(coder.degraded, 1, '历史降级仍独立展示')
+  assert.equal(analyst.currentDegraded, true, '当前 effectiveRoutes fallback 才标降级')
+  assert.equal(analyst.model, 'deepseek-flash', '模型 chip 优先当前 effective route')
+  assert.equal(removed.removed, true)
+  assert.equal(idle.idle, true)
+  assert.equal(idle.total, 0)
+  assert.deepEqual(view.rows.map((row) => row.ratio), [1, 0.4, 0.2, 0])
+  const empty = projectStatsView({ effectiveRows: makeStatsViewFixture().effectiveRows, statsPayload: createEmptyStats(STATS_EPOCH) })
+  assert.ok(empty.rows.every((row) => row.ratio === 0), 'max=0 不得写虚假 100%')
+})
+
+await okAsync('stats T3a/AC-38：失败/噪音明细与路由分布汇总完整', async () => {
+  const view = projectStatsView(makeStatsViewFixture())
+  assert.ok(view.failures.some((row) => row.kind === 'failure' && row.code === 'TIMEOUT' && row.toolName === 'coder' && row.count === 2))
+  for (const [kind, count] of [['cancelled', 1], ['nested', 1], ['unknown', 1], ['uncoded', 1]]) {
+    assert.ok(view.failures.some((row) => row.kind === kind && row.count === count), `缺少 ${kind}=${count}`)
+  }
+  assert.deepEqual(view.routes.map((route) => [route.kind, route.count, route.percent]), [
+    ['primary', 2, 25], ['fallback', 3, 38], ['unknown', 3, 38],
+  ])
+  assert.ok(view.routeDetails.some((row) => row.toolName === 'analyst' && row.label.includes('deepseek-account/deepseek-flash')))
+  assert.ok(view.routeDetails.some((row) => row.toolName === 'removed_role' && row.label.includes('unknown/unmapped')))
+})
+
+await okAsync('stats T3a/AC-40：560px 内容区、container 响应式、token/暗色与零临时件', async () => {
+  const styleSrc = readFileSync(fileURLToPath(new URL('../src/client/styles.js', import.meta.url)), 'utf8')
+  const statsStyle = styleSrc.slice(styleSrc.indexOf('// Role usage stats UI'))
+  assert.ok(statsStyle.includes('max-width:560px'))
+  assert.ok(statsStyle.includes('overflow-x:hidden'))
+  assert.equal(statsStyle.includes('overflow-y:auto'), false, '纵向滚动留在宿主容器，统计 panel 不得新增内滚动')
+  assert.match(statsStyle, /\.dsh-rg-statsTabs\{[^}]*height:36px/)
+  assert.match(statsStyle, /\.dsh-rg-statsTab\{[^}]*height:28px/)
+  assert.match(statsStyle, /@container \(max-width: 460px\)[^{]*\{[^}]*\.dsh-rg-statsOverview\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/)
+  assert.match(statsStyle, /@container \(max-width: 430px\)[^}]*\.dsh-rg-statsRoleMeta\{[^}]*flex-wrap:wrap/)
+  assert.ok(statsStyle.includes('--dsw-alias-'))
+  assert.ok(statsStyle.includes('body[data-ds-dark-theme]'))
+  assert.equal(/#(?:[0-9a-f]{3,8})\b/i.test(statsStyle), false, '新增统计样式不得抄 mockup hex')
+
+  const controllerSrc = readFileSync(fileURLToPath(new URL('../src/client/controller.js', import.meta.url)), 'utf8')
+  const clientSrc = readFileSync(fileURLToPath(new URL('../src/client/index.js', import.meta.url)), 'utf8')
+  assert.equal(/setInterval/.test(controllerSrc + clientSrc), false, '统计不得轮询')
+  for (const path of ['../lib/stats-contract.js', '../lib/stats-remote.js', '../src/client/index.js', '../src/client/controller.js', '../src/client/card.jsx', '../lib/client.js']) {
+    const text = readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8')
+    assert.equal(/rolegroupStatsFixture|STATS_PROBE_PAYLOAD|statsProbe|data-rg-stats-probe|includeT2Probe/.test(text), false, `${path} 仍含 T2 临时件`)
+  }
+})
+
+await okAsync('stats polish：固定 now 的相对时间、跨年日期与完整 ISO title', async () => {
+  const now = new Date(2026, 11, 8, 12, 0)
+  const localISO = (year, month, day, hour = 0, minute = 0) => new Date(year, month - 1, day, hour, minute).toISOString()
+  const labels = {
+    today: renderZh.statsToday,
+    yesterday: renderZh.statsYesterday,
+    days: renderZh.statsDays,
+    never: renderZh.statsNoUse,
+  }
+  const cases = [
+    { value: localISO(2026, 12, 8, 8, 5), expected: '今天 08:05' },
+    { value: localISO(2026, 12, 7), expected: '昨天' },
+    { value: localISO(2026, 12, 6), expected: '2 天前' },
+    { value: localISO(2026, 12, 2), expected: '6 天前' },
+    { value: localISO(2026, 12, 1), expected: '2026-12-01' },
+    { value: null, expected: '尚未使用' },
+    { value: 'invalid', expected: '尚未使用' },
+  ]
+  for (const item of cases) assert.equal(formatStatsTimestamp(item.value, now, labels), item.expected)
+  const crossYearNow = new Date(2026, 0, 1, 8, 0)
+  assert.equal(formatStatsTimestamp(localISO(2025, 12, 31, 18, 0), crossYearNow, labels), '2025-12-31')
+  assert.equal(formatStatsTimestamp(cases[0].value, now, {
+    today: renderEn.statsToday, yesterday: renderEn.statsYesterday, days: renderEn.statsDays, never: renderEn.statsNoUse,
+  }), 'Today 08:05')
+  assert.equal(formatStatsTimestamp(cases[3].value, now, {
+    today: renderEn.statsToday, yesterday: renderEn.statsYesterday, days: renderEn.statsDays, never: renderEn.statsNoUse,
+  }), '6 days ago')
+  assert.equal(formatStatsDate(STATS_EPOCH), '2026-12-08')
+  assert.equal(formatStatsDate('invalid'), null)
+  assert.equal(formatStatsDate(null), null)
+
+  const fixture = makeStatsViewFixture()
+  fixture.statsPayload.roles = fixture.statsPayload.roles.map((role) => ({ ...role, lastUsedAt: cases[0].value }))
+  const projection = statsProjectionForRender()
+  projection.stats = {
+    ...projection.stats,
+    view: projectStatsView({ ...fixture, now }),
+  }
+  let rendered = renderRoleCard(projection)
+  rendered.nodes.find((node) => node.props.id === 'dsh-rg-tab-stats').props.onClick()
+  rendered = renderRoleCard(projection)
+  const recent = rendered.nodes.find((node) => node.props?.className?.includes('dsh-rg-statsRecent'))
+  assert.equal(renderedTextOf(recent), '今天 08:05')
+  assert.equal(recent.props.title, cases[0].value)
+  const roleTime = rendered.nodes.find((node) => node.props?.className?.includes('dsh-rg-statsRoleTime'))
+  assert.equal(renderedTextOf(roleTime), '今天 08:05')
+  assert.equal(roleTime.props.title, cases[0].value)
+  const epoch = rendered.nodes.find((node) => node.props?.title === STATS_EPOCH)
+  assert.ok(epoch)
+  assert.ok(renderedTextOf(epoch).includes('自 2026-12-08 起累计'))
+  const allText = renderedTextOf({ props: { children: rendered.nodes } })
+  assert.ok(!allText.includes(cases[0].value) && !allText.includes(STATS_EPOCH), '完整 ISO 只能留在 title，不占布局')
 })
 
 // --- v0.3 GUI 面板 T5c：源码卫生——client 源与 lib 产物均不含字面 NUL 字节（plans/v0.3-gui-panel.md §4 T5，v0.3/AC-28c）---
