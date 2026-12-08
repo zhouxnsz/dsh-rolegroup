@@ -7381,6 +7381,420 @@ await okAsync('engines.dsh 必须覆盖当前部署树版本（含 prerelease �
   }
 })
 
+// --- role usage stats 0.16.0 / T1a：纯数据、reducer、路由账本与持久化 ---
+const {
+  addTrackedRoleNames,
+  classifyToolResult,
+  createEmptyStats,
+  createRouteBook,
+  normalizeStats,
+  reduceToolResult,
+  renderStatsText,
+} = await import('../lib/stats.js')
+const { createStatsStore, readStatsFile, statsPath } = await import('../lib/stats-store.js')
+
+const STATS_EPOCH = '2026-12-08T08:00:00.000Z'
+const STATS_T1 = '2026-12-08T08:10:00.000Z'
+const STATS_T2 = '2026-12-08T08:20:00.000Z'
+const STATS_T3 = '2026-12-08T08:30:00.000Z'
+const STATS_PRIMARY_ROUTE = { kind: 'primary', provider: 'kimi-coding', model: 'k3.1-pro' }
+
+function statsExec(toolName = 'coder', { runtimeDepth, headerDepth } = {}) {
+  return Object.freeze({
+    name: toolName,
+    agent: Object.freeze({
+      options: Object.freeze({ subagentDepth: runtimeDepth }),
+      session: Object.freeze({ header: Object.freeze({ delegationDepth: headerDepth }) }),
+    }),
+  })
+}
+
+function statsSuccess() {
+  return Object.freeze({ isError: false })
+}
+
+function statsFailure(code) {
+  return Object.freeze({
+    isError: true,
+    error: Object.freeze(code === undefined ? {} : { info: Object.freeze({ code }) }),
+  })
+}
+
+function statsReduce(stats, exec, result, now = STATS_T1, routeFor = () => STATS_PRIMARY_ROUTE) {
+  return reduceToolResult(stats, exec, result, {
+    trackedNames: new Set(['coder', 'analyst', 'scout']),
+    routeFor,
+    now: new Date(now),
+  })
+}
+
+function statsRole(stats, toolName = 'coder') {
+  return stats.roles.find((role) => role.toolName === toolName)
+}
+
+function makeStatsMemoryFs() {
+  const files = new Map()
+  const renames = []
+  const writes = []
+  let writeHook
+  const fsOverrides = {
+    readFile: async (path) => {
+      if (files.has(path)) return files.get(path)
+      const error = new Error('missing')
+      error.code = 'ENOENT'
+      throw error
+    },
+    mkdir: async () => {},
+    writeFile: async (path, data) => {
+      writes.push({ path, data })
+      if (writeHook) await writeHook({ path, data })
+      files.set(path, data)
+    },
+    rename: async (from, to) => {
+      renames.push({ from, to })
+      if (!files.has(from)) throw new Error('temp missing')
+      files.set(to, files.get(from))
+      files.delete(from)
+    },
+    unlink: async (path) => { files.delete(path) },
+  }
+  return {
+    files,
+    renames,
+    writes,
+    fsOverrides,
+    setWriteHook: (fn) => { writeHook = fn },
+  }
+}
+
+await okAsync('stats T1a/AC-1：空态精确形状、合法 epoch 与非法输入归一化', async () => {
+  const empty = createEmptyStats(STATS_EPOCH)
+  assert.deepEqual(empty, { version: 1, statsEpoch: STATS_EPOCH, updatedAt: null, roles: [] })
+  assert.deepEqual(normalizeStats(empty), empty)
+  for (const bad of [undefined, null, [], 'bad', 42]) {
+    assert.doesNotThrow(() => normalizeStats(bad))
+    assert.deepEqual(normalizeStats(bad).roles, [])
+  }
+
+  const dirty = normalizeStats({
+    version: 1,
+    statsEpoch: 'not-a-date',
+    updatedAt: 'also-bad',
+    roles: [{
+      toolName: 'coder', total: -1, succeeded: 1.5, trueFailures: '2', uncodedFailures: Infinity,
+      cancelled: NaN, cancelByCode: { ABORTED: -2, ABORTED_BEFORE_DISPATCH: 2.5 },
+      nestedAttempts: -3, unknownTools: null, degraded: -4, failureCodes: [], routes: [],
+      firstCountedAt: 'bad', lastUsedAt: 42,
+    }],
+  })
+  const role = statsRole(dirty)
+  for (const key of ['total', 'succeeded', 'trueFailures', 'uncodedFailures', 'cancelled', 'nestedAttempts', 'unknownTools', 'degraded']) {
+    assert.equal(role[key], 0, `${key} 非法计数必须归零`)
+  }
+  assert.deepEqual(role.cancelByCode, { ABORTED: 0, ABORTED_BEFORE_DISPATCH: 0 })
+  assert.equal(dirty.statsEpoch, null)
+  assert.equal(dirty.updatedAt, null)
+  assert.equal(role.firstCountedAt, null)
+  assert.equal(role.lastUsedAt, null)
+})
+
+await okAsync('stats T1a/AC-2：成功、coded/uncoded 真失败互斥计数', async () => {
+  let stats = createEmptyStats(STATS_EPOCH)
+  stats = statsReduce(stats, statsExec(), statsSuccess())
+  stats = statsReduce(stats, statsExec(), statsFailure('TIMEOUT'), STATS_T2)
+  stats = statsReduce(stats, statsExec(), statsFailure('TIMEOUT'), STATS_T2)
+  stats = statsReduce(stats, statsExec(), statsFailure(), STATS_T3)
+  const role = statsRole(stats)
+  assert.equal(role.total, 4)
+  assert.equal(role.succeeded, 1)
+  assert.equal(role.trueFailures, 3)
+  assert.equal(role.uncodedFailures, 1, '无 code 真失败仍属 trueFailures')
+  assert.deepEqual(role.failureCodes, [{ code: 'TIMEOUT', count: 2 }])
+  assert.equal(role.cancelled + role.nestedAttempts + role.unknownTools, 0)
+  assert.equal(role.routes.reduce((sum, route) => sum + route.count, 0), 4)
+})
+
+await okAsync('stats T1a/AC-3：两种取消码分列且不进入真失败', async () => {
+  let stats = createEmptyStats(STATS_EPOCH)
+  stats = statsReduce(stats, statsExec(), statsFailure('ABORTED'))
+  stats = statsReduce(stats, statsExec(), statsFailure('ABORTED_BEFORE_DISPATCH'), STATS_T2)
+  const role = statsRole(stats)
+  assert.equal(role.total, 2)
+  assert.equal(role.cancelled, 2)
+  assert.deepEqual(role.cancelByCode, { ABORTED: 1, ABORTED_BEFORE_DISPATCH: 1 })
+  assert.equal(role.trueFailures, 0)
+  assert.equal(role.uncodedFailures, 0)
+  assert.equal(role.unknownTools, 0)
+})
+
+await okAsync('stats T1a/AC-4：runtime/header 深度取最大且嵌套优先于裸深度错误', async () => {
+  const bareDepthError = new Error('maximum subagent depth')
+  bareDepthError.name = 'SubagentDepthError'
+  const result = Object.freeze({ isError: true, error: Object.freeze(bareDepthError) })
+  const fixtures = [
+    { runtimeDepth: 1, headerDepth: 0, expected: 1 },
+    { runtimeDepth: 0, headerDepth: 1, expected: 1 },
+    { runtimeDepth: 2, headerDepth: 5, expected: 5 },
+  ]
+  let stats = createEmptyStats(STATS_EPOCH)
+  for (const fixture of fixtures) {
+    const exec = statsExec('coder', fixture)
+    assert.equal(classifyToolResult(exec, result).callerDepth, fixture.expected)
+    stats = statsReduce(stats, exec, result)
+  }
+  const role = statsRole(stats)
+  assert.equal(role.total, 3)
+  assert.equal(role.nestedAttempts, 3)
+  assert.equal(role.trueFailures, 0)
+  assert.equal(role.uncodedFailures, 0)
+  assert.deepEqual(role.failureCodes, [])
+})
+
+await okAsync('stats T1a/AC-5：已知 UNKNOWN_TOOL 单独成桶，集外工具完全忽略', async () => {
+  let stats = createEmptyStats(STATS_EPOCH)
+  stats = statsReduce(stats, statsExec(), statsFailure('UNKNOWN_TOOL'))
+  const role = statsRole(stats)
+  assert.equal(role.total, 1)
+  assert.equal(role.unknownTools, 1)
+  assert.equal(role.trueFailures, 0)
+  assert.equal(role.uncodedFailures, 0)
+  const unchanged = statsReduce(stats, statsExec('random_unknown'), statsFailure('UNKNOWN_TOOL'), STATS_T2)
+  assert.equal(unchanged, stats, '过滤集外调用不得产生新快照或角色行')
+  assert.equal(unchanged.roles.length, 1)
+  assert.equal(unchanged.updatedAt, STATS_T1)
+})
+
+await okAsync('stats T1a/AC-6：过滤集保留配置名与历史在册名，compose 空集不清空', async () => {
+  const trackedNames = new Set()
+  addTrackedRoleNames(trackedNames, [{ toolName: 'coder' }]) // 配置表
+  addTrackedRoleNames(trackedNames, [{ toolName: 'analyst' }]) // 历史在册
+  addTrackedRoleNames(trackedNames, []) // compose/fibers 清空也不能移除旧名
+  assert.deepEqual([...trackedNames].sort(), ['analyst', 'coder'])
+  addTrackedRoleNames(trackedNames, [{ toolName: 'scout' }])
+  assert.deepEqual([...trackedNames].sort(), ['analyst', 'coder', 'scout'])
+  const stats = reduceToolResult(createEmptyStats(STATS_EPOCH), statsExec('coder'), statsFailure('UNKNOWN_TOOL'), {
+    trackedNames,
+    routeFor: () => ({ kind: 'unknown', reason: 'unmapped' }),
+    now: new Date(STATS_T1),
+  })
+  assert.equal(statsRole(stats).unknownTools, 1, '失活旧角色的 UNKNOWN_TOOL 仍须归档')
+})
+
+await okAsync('stats T1a/AC-7：路由账本 provisional、fallback 与 reconfiguring 栅栏', async () => {
+  const routes = createRouteBook()
+  routes.initializePrimaries([
+    { toolName: 'coder', provider: 'kimi-coding', model: 'k3.1-pro' },
+    { toolName: 'analyst', provider: 'qwen-token-plan-cn', model: 'qwen4-max' },
+  ])
+  assert.deepEqual(routes.routeFor('coder'), STATS_PRIMARY_ROUTE)
+  assert.equal(routes.snapshot().length, 2)
+
+  routes.beginReconfigure()
+  assert.equal(routes.snapshot().length, 2, 'beginReconfigure 不得清 Map')
+  assert.deepEqual(routes.routeFor('coder'), { kind: 'unknown', reason: 'reconfiguring' })
+
+  routes.finalizeValid([
+    { toolName: 'coder', provider: 'deepseek-account', model: 'deepseek-flash' },
+    { toolName: 'scout', provider: 'opencode-go', model: 'deepseek-v4.1-flash' },
+  ], [{ toolName: 'coder', primary: 'kimi-coding/k3.1-pro' }])
+  assert.deepEqual(routes.routeFor('coder'), {
+    kind: 'fallback', provider: 'deepseek-account', model: 'deepseek-flash', primary: 'kimi-coding/k3.1-pro',
+  })
+  assert.deepEqual(routes.routeFor('analyst'), { kind: 'unknown', reason: 'unmapped' })
+  assert.deepEqual(routes.snapshot().map((route) => route.toolName), ['coder', 'scout'], '无效/移除角色不得留在当前 routes')
+
+  routes.beginReconfigure()
+  assert.deepEqual(routes.routeFor('coder'), { kind: 'unknown', reason: 'reconfiguring' }, '栅栏优先于旧 fallback')
+})
+
+await okAsync('stats T1a/AC-8：首次/最近时间、epoch 与计数路由不变量', async () => {
+  let stats = createEmptyStats(STATS_EPOCH)
+  stats = statsReduce(stats, statsExec(), statsSuccess(), STATS_T1)
+  stats = statsReduce(stats, statsExec(), statsFailure('TIMEOUT'), STATS_T2, () => ({
+    kind: 'fallback', provider: 'deepseek-account', model: 'deepseek-flash', primary: 'kimi-coding/k3.1-pro',
+  }))
+  stats = statsReduce(stats, statsExec(), statsFailure('ABORTED'), STATS_T3, () => ({ kind: 'unknown', reason: 'unmapped' }))
+  const role = statsRole(stats)
+  assert.equal(role.firstCountedAt, STATS_T1)
+  assert.equal(role.lastUsedAt, STATS_T3)
+  assert.equal(stats.updatedAt, STATS_T3)
+  assert.equal(stats.statsEpoch, STATS_EPOCH)
+  assert.equal(role.degraded, 1, 'degraded 与真失败独立')
+  assert.equal(role.trueFailures, 1)
+  assert.equal(role.total, role.succeeded + role.trueFailures + role.cancelled + role.nestedAttempts + role.unknownTools)
+  assert.equal(role.routes.reduce((sum, route) => sum + route.count, 0), role.total)
+  assert.deepEqual(role.routes.map((route) => [route.kind, route.count]), [['primary', 1], ['fallback', 1], ['unknown', 1]])
+  const text = renderStatsText({ ...stats, effectiveRoutes: [], persistence: { load: 'missing', path: '/example/stats.json', lastWriteError: null } }, { now: new Date(STATS_T3) })
+  assert.ok(text.includes(STATS_EPOCH) && text.includes('coder') && text.includes('尚无角色调用') === false)
+})
+
+await okAsync('stats T1a/AC-9：statsPath 与 missing/unparsable/ok 三态读取', async () => {
+  const tail = join('plugins', 'dsh-rolegroup', 'stats.json')
+  assert.equal(statsPath({ DSH_HOME: '/tmp/x' }, '/h'), join('/tmp/x', tail))
+  assert.equal(statsPath({ DSH_HOME: '   ' }, '/h'), join('/h', '.dsh', tail))
+  assert.equal(statsPath({}, '/h'), join('/h', '.dsh', tail))
+  assert.equal(statsPath({ DSH_HOME: '~/foo' }, '/h'), join('/h', 'foo', tail))
+
+  const tmp = await mkdtemp(join(tmpdir(), 'dsh-rg-stats-read-'))
+  const env = { DSH_HOME: tmp }
+  const path = statsPath(env, '/h')
+  const missing = await readStatsFile({ env, homedir: '/h', now: new Date(STATS_T1) })
+  assert.equal(missing.kind, 'missing')
+  assert.equal(missing.path, path)
+  assert.deepEqual(missing.stats, createEmptyStats(STATS_T1))
+
+  await mkdir(join(tmp, 'plugins', 'dsh-rolegroup'), { recursive: true })
+  for (const contents of ['{bad json', '[]', JSON.stringify({ version: 2, statsEpoch: STATS_EPOCH, roles: [] })]) {
+    await writeFile(path, contents)
+    const state = await readStatsFile({ env, homedir: '/h', now: new Date(STATS_T2) })
+    assert.equal(state.kind, 'unparsable')
+    assert.equal(state.path, path)
+    assert.ok(typeof state.reason === 'string' && state.reason.length > 0)
+    assert.deepEqual(state.stats, createEmptyStats(STATS_T2), '损坏快照必须从新 epoch 空态开始')
+  }
+
+  const legal = createEmptyStats(STATS_EPOCH)
+  await writeFile(path, JSON.stringify(legal))
+  const okState = await readStatsFile({ env, homedir: '/h', now: new Date(STATS_T3) })
+  assert.equal(okState.kind, 'ok')
+  assert.deepEqual(okState.stats, legal, '合法 v1 的 epoch 与数据原样保留')
+})
+
+await okAsync('stats T1a/AC-10：真实临时目录 round-trip 与 SECRET_SENTINEL 隐私扫描', async () => {
+  const tmp = await mkdtemp(join(tmpdir(), 'dsh-rg-stats-roundtrip-'))
+  const routes = createRouteBook()
+  routes.initializePrimaries([{ toolName: 'coder', provider: 'kimi-coding', model: 'k3.1-pro' }])
+  const store = createStatsStore({
+    env: { DSH_HOME: tmp },
+    homedir: '/h',
+    now: () => new Date(STATS_T1),
+    trackedNames: new Set(['coder']),
+    routeBook: routes,
+  })
+  await store.load()
+  const exec = Object.freeze({
+    ...statsExec('coder'),
+    arguments: Object.freeze({ task: 'SECRET_SENTINEL' }),
+  })
+  const result = statsSuccess()
+  store.record(exec, result)
+  await store.flush()
+  const payload = store.getPayload()
+  const path = statsPath({ DSH_HOME: tmp }, '/h')
+  const diskText = readFileSync(path, 'utf8')
+  const diskRaw = JSON.parse(diskText)
+  assert.deepEqual(diskRaw, {
+    version: payload.version,
+    statsEpoch: payload.statsEpoch,
+    updatedAt: payload.updatedAt,
+    roles: payload.roles,
+  })
+  for (const text of [diskText, JSON.stringify(payload)]) {
+    assert.ok(!text.includes('SECRET_SENTINEL'))
+    assert.ok(!text.includes('arguments'))
+    assert.ok(!text.includes('"task"'))
+  }
+  await store.close()
+  const reread = await readStatsFile({ env: { DSH_HOME: tmp }, homedir: '/h', now: new Date(STATS_T3) })
+  assert.equal(reread.kind, 'ok')
+  assert.deepEqual(reread.stats, diskRaw)
+})
+
+await okAsync('stats T1a/AC-11：防抖 unref、单链串行、revision 补写与同目录原子 rename', async () => {
+  const memory = makeStatsMemoryFs()
+  const timers = new Set()
+  const setTimeoutFn = (fn, delay) => {
+    const handle = { fn, delay, unrefCalls: 0, unref() { this.unrefCalls += 1 } }
+    timers.add(handle)
+    return handle
+  }
+  const clearTimeoutFn = (handle) => { timers.delete(handle) }
+  const path = statsPath({ DSH_HOME: '/virtual-home' }, '/h')
+  const store = createStatsStore({
+    env: { DSH_HOME: '/virtual-home' }, homedir: '/h', now: () => new Date(STATS_T1),
+    debounceMs: 1000, fsOverrides: memory.fsOverrides, setTimeoutFn, clearTimeoutFn,
+    trackedNames: new Set(['coder']),
+  })
+  await store.load()
+  store.record(statsExec(), statsSuccess())
+  store.record(statsExec(), statsSuccess(), STATS_T2)
+  store.record(statsExec(), statsSuccess(), STATS_T3)
+  assert.equal(memory.writes.length, 0)
+  assert.equal(timers.size, 1, '多次 record 只能留下一个防抖 timer')
+  assert.equal([...timers][0].delay, 1000)
+  assert.equal([...timers][0].unrefCalls, 1)
+
+  const timer = [...timers][0]
+  timers.delete(timer)
+  timer.fn()
+  await store.flush()
+  assert.equal(memory.writes.length, 1, '同一防抖窗口只写一次')
+  assert.equal(memory.renames.length, 1)
+  assert.equal(memory.renames[0].to, path)
+  assert.equal(memory.renames[0].from.startsWith(join('/virtual-home', 'plugins', 'dsh-rolegroup') + '/'), true)
+  assert.notEqual(memory.renames[0].from, path)
+  assert.deepEqual([...memory.files.keys()], [path], 'rename 后不得残留临时文件')
+
+  let releaseFirst
+  let firstStartedResolve
+  const firstStarted = new Promise((resolve) => { firstStartedResolve = resolve })
+  let activeWrites = 0
+  let maxActiveWrites = 0
+  memory.setWriteHook(async () => {
+    activeWrites += 1
+    maxActiveWrites = Math.max(maxActiveWrites, activeWrites)
+    if (memory.writes.length === 2) {
+      firstStartedResolve()
+      await new Promise((resolve) => { releaseFirst = resolve })
+    }
+    activeWrites -= 1
+  })
+  // 已写 revision=3；先 record 到 4 并手动 flush，写期间再 record 到 5。
+  store.record(statsExec(), statsSuccess())
+  const firstFlush = store.flush()
+  await firstStarted
+  store.record(statsExec(), statsSuccess())
+  const concurrentFlush = store.flush()
+  releaseFirst()
+  await Promise.all([firstFlush, concurrentFlush])
+  assert.equal(memory.writes.length, 3, '首个防抖写 + 被阻塞 revision + 写期间新 revision，共三次')
+  assert.equal(maxActiveWrites, 1, '所有写必须串行')
+  assert.equal(JSON.parse(memory.files.get(path)).roles[0].total, 5, '最终文件必须是最新 revision')
+  await store.close()
+})
+
+await okAsync('stats T1a/AC-12：write/rename 失败不 reject、内存不丢且冻结输入不改', async () => {
+  for (const failureKind of ['write', 'rename']) {
+    const memory = makeStatsMemoryFs()
+    const warnings = []
+    const fsOverrides = { ...memory.fsOverrides }
+    if (failureKind === 'write') fsOverrides.writeFile = async () => { throw new Error('write exploded') }
+    else fsOverrides.rename = async () => { throw new Error('rename exploded') }
+    const store = createStatsStore({
+      env: { DSH_HOME: '/virtual-home' }, homedir: '/h', now: () => new Date(STATS_T1),
+      fsOverrides, logger: { warn: (message) => warnings.push(message) }, trackedNames: new Set(['coder']),
+    })
+    await store.load()
+    const exec = statsExec()
+    const result = statsFailure()
+    store.record(exec, result)
+    await assert.doesNotReject(() => store.flush(), `${failureKind} 失败不得 reject`)
+    let payload = store.getPayload()
+    assert.equal(payload.roles[0].total, 1)
+    assert.equal(payload.roles[0].trueFailures, 1)
+    assert.equal(payload.roles[0].uncodedFailures, 1)
+    assert.ok(payload.persistence.lastWriteError.includes(failureKind), payload.persistence.lastWriteError)
+    assert.ok(warnings.some((message) => message.includes(failureKind)))
+    assert.ok(Object.isFrozen(exec) && Object.isFrozen(result))
+    assert.equal(exec.name, 'coder')
+    assert.equal(result.isError, true)
+    await assert.doesNotReject(() => store.close(), 'close 仍不抛')
+    payload = store.getPayload()
+    assert.equal(payload.roles[0].total, 1, 'final flush 失败也不得丢内存计数')
+    assert.deepEqual([...memory.files.keys()], [], `${failureKind} 失败后临时文件必须清理`)
+  }
+})
+
 // --- v0.3 GUI 面板 T5c：源码卫生——client 源与 lib 产物均不含字面 NUL 字节（plans/v0.3-gui-panel.md §4 T5，v0.3/AC-28c）---
 // 背景：controller.js 的 keyOf 曾写入一个字面 NUL 字节（offset 10998），使 file/grep 把源码当二进制，
 // 让基于 grep 的断言（如 AC-27 零浏览器依赖检查）失去可见性。运行时语义不受影响（JS 字符串可含 NUL），
