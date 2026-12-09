@@ -3,6 +3,29 @@
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 版本纪律见 `AGENTS.md`「提交与发布」。
 
+## [0.16.0] — 2026-12-09
+
+### Added
+
+- `/rg` 与 `/rolegroup work` 接收 composer 图片与文件附件：原附件块按提交顺序随委派指令注入主会话；指令新增附件清单（显示名、类型元数据、经执行环境映射的宿主路径），主模型可把路径逐字写进子角色简报，text-only 主路由下清单是图片元数据与地址的唯一来源。纯附件调用可省略任务文本，先依据附件澄清意图。doctor/init/stats 等子命令不接收附件，handler 自拒且 composer 保留原件。
+- 角色调用统计：装配期经 `tools/result` 分桶计数（成功/真失败/用户取消/嵌套委派拒绝/未知工具，嵌套按调用方深度判定、不靠错误码），记录生效路由分布（主路由/备用降级/重组装未知）与首次/最近使用时间；`~/.dsh/plugins/dsh-rolegroup/stats.json` 本机持久化（防抖+串行+原子写，写失败降级内存继续），重载与重启保留 statsEpoch 与计数。`/rolegroup stats` 输出同一份内存统计。
+- 设置页「角色配置」新增「角色配置｜使用统计」分段 tab：四项总览、按次数降序的两行式角色行（模型 chip/真失败/历史降级/相对时间/占比条）、失败与噪音分桶明细、主路由与备用降级分布；进入拉取一次、保存后重拉、可手动刷新；已移除角色灰显历史；草稿跨 tab 保留，保存条只在配置 tab；宿主 token 双主题自适应，560px 内容区零横向溢出。数据经零参 `src-json` Typert Remote `rolegroupStats/read`（owner-only，非 HTTP 路由）读取，旧主机无 typert 面时退化为命令面。
+
+### Changed
+
+- `/rolegroup` 注册元数据 `input.hint` 改为 `[doctor|init|stats|work]`，description 加入「调用统计」。
+
+### 验证
+
+- `npm test` 288 passed（基线 241）；附件与统计的新增断言逐项定点破坏验红后恢复；probe 临时件（fixture 端点/面板）全部移除，连续两次构建产物哈希一致。
+- 附件实机：视觉主路由（k3.1-pro）与 text-only 主路由（qwen4-max）各跑通「/rg 带图委派」；text-only 下主模型逐字收到 sha8 占位、清单路径委派 vision 读无扩展名存储对象成功；文件委派 coder 读标记成功；doctor/init 带附件统一错误且原件保留；纯附件短/长两路径均放行；注入消息 context 节点附件块显示为通用 JSON 块（不影响模型输入）。
+- 统计实机：Typert 手写通道经 cordis 白名单失败→`ctx.get` 修复→复验 `formal.ok=true / fixtureEqual=true`；真实委派计数与 stats.json、`/rolegroup stats` 一致；插件停用/启用后 statsEpoch 与计数保留；实机嵌套委派拒绝计入嵌套桶且真失败为零；草稿跨 tab 保留；浅/暗双主题截图。
+- UNVERIFIED：liveshare viewer 实机拒绝（按上游固定动作清单推导自动拒绝）、其它 DSH 版本、取消/未知工具/uncoded 失败的实机构造（离线已验）、engines 精确下限 0.2.1-rc.1 的附件能力（0.2.0-rc.2 与 0.2.1-rc.2 tarball 夹逼证据）。
+
+`/rg` and `/rolegroup work` accept composer images and files: original blocks are injected with the delegation directive, which now carries an attachment manifest (display names, type metadata, execution-environment-mapped host paths) so child roles receive verbatim paths in their briefs — the only metadata/address channel on text-only main routes. Attachment-only calls are allowed and clarify intent first; other subcommands refuse attachments without dropping the composer draft. New per-role usage stats: tools/result bucketing (success/true failure/cancelled/nested-by-caller-depth/unknown tool), route distribution with fallback tracking, durable stats.json (debounced serial atomic writes), `/rolegroup stats`, and a segmented "Usage stats" tab in Role Settings fed by a zero-arg src-json Typert Remote (`rolegroupStats/read`, owner-only, no HTTP route), degrading to the command on older hosts. 288 tests pass with per-assertion break-and-restore falsification; attachment and stats flows verified live on both vision and text-only routes.
+
+---
+
 ## [0.15.2] — 2026-12-04
 
 ### Fixed

@@ -5734,7 +5734,7 @@ await okAsync('docs: MODELS 表 = 内置默认（单一事实源）+ 中英一�
       assert.equal(doc.md.includes(banned), false, `${file} 面向用户，不得出现内部实现细节「${banned}」`)
     }
   }
-  // AC-6：README 里的角色数/测试数必须跟着代码走；版本徽章与 release 0.15.2 一致。
+  // AC-6：README 里的角色数/测试数必须跟着代码走；版本徽章与 release 0.16.0 一致。
   const zhReadme = readFileSync(join(root, 'README.md'), 'utf8')
   assert.ok(zhReadme.includes(`${BUILTIN_COUNT} 个在册角色`), `README 的 doctor 示例必须写 ${BUILTIN_COUNT} 个在册角色`)
   assert.ok(!/8 个(在册角色|「角色)/.test(zhReadme), 'README 不得残留「8 个角色」的旧数字')
@@ -5746,10 +5746,10 @@ await okAsync('docs: MODELS 表 = 内置默认（单一事实源）+ 中英一�
     assert.ok(md.includes('alt="7 roles"'), `${file} 的 roles badge alt 必须是 7`)
     assert.equal(md.includes('badge/roles-8-0f766e'), false, `${file} 不得保留 8 人 badge`)
     assert.equal(md.includes('alt="8 roles"'), false, `${file} 不得保留 8 人 badge alt`)
-    assert.ok(md.includes('badge/version-0.15.2-4D6BFE'), `${file} 的版本徽章必须随 release 更新`)
+    assert.ok(md.includes('badge/version-0.16.0-4D6BFE'), `${file} 的版本徽章必须随 release 更新`)
   }
-  assert.ok(zhReadme.includes('本文描述 **0.15.2**'), '中文顶部版本必须随 release 更新')
-  assert.ok(enReadme.includes('This README describes **0.15.2**'), '英文顶部版本必须随 release 更新')
+  assert.ok(zhReadme.includes('本文描述 **0.16.0**'), '中文顶部版本必须随 release 更新')
+  assert.ok(enReadme.includes('This README describes **0.16.0**'), '英文顶部版本必须随 release 更新')
   assert.ok(zhReadme.includes('文档回填、报告、spec 维护也走 `coder`'), '中文 README 必须写清文档改道')
   assert.ok(zhReadme.includes('纯文档任务以简报为规格') && zhReadme.includes('目标文件、事实来源与风格要求'),
     '中文 README 必须写清纯文档简报合同')
@@ -5911,7 +5911,7 @@ await okAsync('docs: README 锁 Team/init/备用链用户语义，CHANGELOG 分�
   assert.ok(firstVersion > 0, 'CHANGELOG 必须有版本块')
   const preamble = changelog.slice(0, firstVersion)
   assert.doesNotMatch(preamble, /0\.7\.0|dist-tags|npm[^\n]*latest/i, 'CHANGELOG 顶部不得保留内部里程碑史或动态 npm 注记')
-  assert.ok(changelog.slice(firstVersion).startsWith('## [0.15.2] — 2026-12-04'), '说明后必须直接进入最新 release 发布准备日')
+  assert.ok(changelog.slice(firstVersion).startsWith('## [0.16.0] — 2026-12-09'), '说明后必须直接进入最新 release 发布准备日')
 
   const changelogBlock = (version) => {
     const heading = `## [${version}]`
