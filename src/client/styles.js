@@ -105,7 +105,7 @@ export const CARD_CSS = '.dsh-rg-card{position:relative;display:flex;flex-direct
   + '.dsh-rg-remove{height:32px;box-sizing:border-box;color:var(--dsw-alias-state-error-primary);cursor:pointer;background:transparent;border:0;border-radius:8px;padding:4px 8px;font-family:inherit;font-size:12px;line-height:18px;white-space:nowrap}'
   + '.dsh-rg-remove:hover{background:var(--dsw-alias-interactive-bg-hover)}'
   + '.dsh-rg-tableFooter{display:grid;justify-items:center;gap:8px;min-width:0}'
-  + '.dsh-rg-add{width:100%;height:36px;box-sizing:border-box;color:var(--dsw-alias-label-secondary);cursor:pointer;background:transparent;border:.5px dashed var(--dsw-alias-border-l3);border-radius:12px;padding:4px 12px;font-family:inherit;font-size:12px;line-height:18px}'
+  + '.dsh-rg-add{width:100%;height:36px;box-sizing:border-box;margin-top:12px;color:var(--dsw-alias-label-secondary);cursor:pointer;background:transparent;border:.5px dashed var(--dsw-alias-border-l3);border-radius:12px;padding:4px 12px;font-family:inherit;font-size:12px;line-height:18px}'
   + '.dsh-rg-add:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}'
   + '.dsh-rg-linkButton{min-height:28px;color:var(--dsw-alias-label-tertiary);cursor:pointer;background:transparent;border:0;border-radius:8px;padding:4px 0;font-family:inherit;font-size:12px;line-height:18px}'
   + '.dsh-rg-linkButton:hover{color:var(--dsw-alias-label-primary)}'

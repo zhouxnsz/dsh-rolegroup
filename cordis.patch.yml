@@ -3,7 +3,8 @@
 # optional Settings → 角色配置 panel override. At load time the plugin merges
 # them and dynamically registers one `@deepseek-ai/dsh-tool-subagent` instance
 # per effective role (fixed provider/model + maxDepth:1; depth 0 would also
-# block top-level delegations). Requires dsh >= 0.2.1: since 0.2.1 a delegation
+# block top-level delegations). Requires dsh >= 0.3.0-rc.1: the model catalog
+# migration uses `remote.models.catalog()`. Separately, since 0.2.1 a delegation
 # tool rejects `persona`, so each role also gets an auto-generated Agent Preset
 # (a clone of the deployment default preset with the persona replaced and
 # delegation handled by the per-role teamCompatible flag), selected via

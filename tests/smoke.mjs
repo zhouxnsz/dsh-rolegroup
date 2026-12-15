@@ -194,7 +194,7 @@ ok('mergeRoles: teamCompatible 仅 true 透传，false/缺省与 0.14 同形，�
 })
 
 // --- v0.6 lib/presets.js：默认 preset 克隆 / persona 替换 / delegation 剔除（plans/v0.6 §13 T1）---
-// 背景：dsh 0.2.1 起 persona 只能由 Agent Preset 承载，而显式 preset 会**替换**父组合
+// 背景：persona 只能由 Agent Preset 承载，而显式 preset 会**替换**父组合
 // （plans/v0.6 §1.2 P0），故角色 preset = 克隆 deployment 默认 preset 的完整 rows。
 class FakeJsExpr { constructor(code) { this.code = code } } // 模拟上游 JsExpr 实例（不可 JSON 深拷）
 
@@ -265,7 +265,7 @@ ok('presets: buildPresetDefinition 精确形状（v0.6/A1）', () => {
 })
 
 // --- buildInstanceConfig ---
-ok('buildInstanceConfig: dsh 0.2.1 形状 —— agentPreset 成对 + maxDepth:1 + 无 persona/backgroundMode（v0.6/A2）', () => {
+ok('buildInstanceConfig: Agent Preset 形状 —— agentPreset 成对 + maxDepth:1 + 无 persona/backgroundMode（v0.6/A2）', () => {
   const { roles } = mergeRoles(undefined)
   const analyst = roles.find((r) => r.toolName === 'analyst')
   const config = buildInstanceConfig(analyst, 'rolegroup-analyst')
@@ -277,9 +277,9 @@ ok('buildInstanceConfig: dsh 0.2.1 形状 —— agentPreset 成对 + maxDepth:1
     allowedAgentPresets: ['rolegroup-analyst'],
     maxDepth: 1, // 顶层可委派、角色不可再委派（resolveChildDepth 语义实证）
   })
-  // 0.2.1 契约：persona/toolFilter/backgroundMode 一律不得出现在实例配置里（出现即被上游 throw）
+  // Agent Preset 契约：persona/toolFilter/backgroundMode 一律不得出现在实例配置里（出现即被上游 throw）
   for (const forbidden of ['persona', 'toolFilter', 'backgroundMode']) {
-    assert.equal(Object.hasOwn(config, forbidden), false, `${forbidden} 不得出现在 0.2.1 实例配置中`)
+    assert.equal(Object.hasOwn(config, forbidden), false, `${forbidden} 不得出现在实例配置中`)
   }
   assert.equal(Object.hasOwn(config.agentOptions, 'persona'), false)
   // 0.2.1-rc.1 起 modelSelectionSettings 已被 modelSelection 取代；旧键名 schema 不再消费，不得再写进实例配置
@@ -287,7 +287,7 @@ ok('buildInstanceConfig: dsh 0.2.1 形状 —— agentPreset 成对 + maxDepth:1
 })
 
 // 证伪：把 buildInstanceConfig 里塞回 `modelSelectionSettings: false` → 本条红（schema 不消费它，写了只会误导）
-await okAsync('buildInstanceConfig: rc.5 部署树 schema 对实例配置的接受性——逐字段解析、无 throw', async () => {
+await okAsync('buildInstanceConfig: 部署树 schema 对实例配置的接受性——逐字段解析、无 throw', async () => {
   const { findDeploymentNodeModules } = await import('../scripts/link-deployment-deps.mjs')
   const deploy = findDeploymentNodeModules()
   if (deploy === undefined) return // 没有 dsh 部署树的环境跳过（与 engines 覆盖断言同款宽容）
@@ -438,7 +438,7 @@ ok('roles: 内置 coder / planner 方法论中立（去 TDD/plans.md 字面）',
 const fallbackClaim = '以下角色是绑定了模型路由的委派工具；备用链仅在角色配置提供 fallbackModels 时生效。'
 const evidenceRule = '事实性结论必须有可核验依据：代码事实给文件:行号，运行结果给命令与输出，图片给区域/坐标，外部事实给原始来源；无法复现的按 UNVERIFIED 处理。'
 
-ok('roleAnnouncement: 包含每个角色与模型 + 0.2.1 委派语义（v0.6/A14）', () => {
+ok('roleAnnouncement: 包含每个角色与模型 + 委派与续作语义（v0.6/A14）', () => {
   const { roles } = mergeRoles(undefined)
   const text = roleAnnouncement(roles)
   for (const r of roles) {
@@ -934,7 +934,7 @@ ok('init: 导出当前生效绑定为 JSONC 文本（不再落盘/不再作为�
   assert.equal(typeof renderBindingsExport, 'function')
 })
 
-ok('init: 显式 teamCompatible:true 随快照导出，false/缺省保持旧形且中英说明同步（reviewer 收口）', () => {
+ok('init: 显式 teamCompatible:true 随快照导出，false/缺省保持旧形（reviewer 收口）', () => {
   const text = renderBindingsExport({ roles: [
     { toolName: 'coder', provider: 'p1', model: 'm1', teamCompatible: true },
     { toolName: 'analyst', provider: 'p2', model: 'm2', teamCompatible: false },
@@ -946,13 +946,6 @@ ok('init: 显式 teamCompatible:true 随快照导出，false/缺省保持旧形�
   assert.deepEqual(parsed.roles.analyst, { provider: 'p2', model: 'm2' })
   assert.deepEqual(parsed.roles.scout, { provider: 'p3', model: 'm3' })
 
-  const root = fileURLToPath(new URL('..', import.meta.url))
-  const zh = readFileSync(join(root, 'README.md'), 'utf8')
-  const en = readFileSync(join(root, 'README.en.md'), 'utf8')
-  assert.ok(zh.includes('显式 `teamCompatible:true` 会导出') && zh.includes('缺省或 `false` 省略该键'),
-    '中文 init 句须说明 true 导出、false/缺省省略')
-  assert.ok(en.includes('Explicit `teamCompatible:true` is exported') && en.includes('missing or `false` values omit the key'),
-    '英文 init 句须说明 true 导出、false/缺省省略')
 })
 
 await okAsync('command: /rolegroup init 导出面板生效表而非内置表（2026-12-04）', async () => {
@@ -3109,11 +3102,14 @@ ok('presets: teamCompatible 基底无 control 时抛 actionable 错误，不自�
   ], '同一 minimal 基底在缺省分支仍走 0.14，不受影响')
 })
 
-function legacyAnnouncementForTeamTest(roles) {
+const noTeamUsage = '使用约定：角色工具仅主会话可用，每次调用创建新的专家子会话（不可再嵌套委派），所有角色子会话在任务完成后均可由父会话用 send_message 续作；委派会立即返回 subagent 名称，任务完成时你会收到完成通知（不要轮询等待）。'
+const teamUsage = '使用约定：角色工具仅主会话可用，每次角色工具调用创建新专家子会话（不可再派生子会话）；所有角色子会话在任务完成后均可由父会话用 send_message 续作，Team-compatible 仅表示该子会话保留 control 工具、可主动联系其它会话。委派会立即返回 subagent 名称，任务完成时你会收到完成通知（不要轮询等待）。'
+
+function announcementWithoutTeamForTest(roles) {
   return [
     `本机已安装 dsh-rolegroup 插件（角色化委派层）：${fallbackClaim}按任务性质选用——`,
     ...roles.map((r) => `- \`${r.toolName}\`（${r.provider}/${r.model}）：${r.summary}`),
-    '使用约定：角色工具仅主会话可用，均为一次性委派（不可再嵌套委派）；委派会立即返回 subagent 名称，任务完成时你会收到完成通知（不要轮询等待）。',
+    noTeamUsage,
     '委派时 `description` 会作为子任务标题显示在页面上；请写成「任务摘要 · provider/model」，例如「登录校验实现 · kimi-coding/k3.1-pro」，方便一眼看出用了哪个模型。',
     '把任务简报写完整：背景、目标、约束、验收、已知事实（文件:行号）、待核验命题；角色不继承父会话的对话历史或已加载的技能正文，项目指令与技能目录由角色 preset 按子会话 cwd 重新组合，简报仍须自包含；未分类的轻量任务用 `fallback`。',
     `不要预设结论分布（不要写「应该全真/应该有问题」），引用逐字。${evidenceRule}`,
@@ -3123,12 +3119,14 @@ function legacyAnnouncementForTeamTest(roles) {
   ].join('\n')
 }
 
-ok('roleAnnouncement: 全 false 逐字保持 0.14；仅有效 true 标 Team-compatible 并说明消息边界（v0.15/T2）', () => {
+ok('roleAnnouncement: 无 Team / 有 Team 均说明 send_message 续作与 control 边界（v0.15/T2 修订）', () => {
   const falseRoles = mergeRoles({ roles: {
     analyst: { teamCompatible: false },
     coder: { teamCompatible: false },
   } }).roles
-  assert.equal(roleAnnouncement(falseRoles), legacyAnnouncementForTeamTest(falseRoles))
+  const falseText = roleAnnouncement(falseRoles)
+  assert.ok(falseText.includes('send_message'), `无 Team 时公告也须说明 send_message 续作：${falseText}`)
+  assert.equal(falseText, announcementWithoutTeamForTest(falseRoles))
 
   const roles = mergeRoles({ roles: {
     analyst: { teamCompatible: false },
@@ -3142,10 +3140,9 @@ ok('roleAnnouncement: 全 false 逐字保持 0.14；仅有效 true 标 Team-comp
   assert.equal(analystLine.includes('Team-compatible'), false, analystLine)
   assert.equal(lines.filter((line) => line.startsWith('- `') && line.includes('Team-compatible')).length, 1,
     '只有最终有效列表里的显式 true 角色可加标记')
+  assert.equal(lines.find((line) => line.startsWith('使用约定：')), teamUsage,
+    '含 Team 时须逐字说明：所有角色均可续作，Team-compatible 只保留 control 工具')
   for (const needle of [
-    '每次角色工具调用创建新专家子会话（不可再派生子会话）',
-    '标注为 Team-compatible 的角色',
-    '该子会话可经消息继续协作',
     '根会话 Team mode',
     'team_task_*',
     'send_message',
@@ -3162,9 +3159,9 @@ ok('roleAnnouncement: 全 false 逐字保持 0.14；仅有效 true 标 Team-comp
     `不可再嵌套边界必须留在专门段：${text}`)
   assert.equal(text.includes('每次角色工具调用创建新专家子会话（不可再嵌套委派）'), false,
     'usage 必须使用「不可再派生子会话」，不得保留旧括号')
-  assert.equal(text.includes('对标 Team-compatible 的角色'), false, '措辞须明确为「标注为」而非「对标」')
-  assert.equal(text.includes('均为一次性委派（不可再嵌套委派）'), false,
-    '含 control 时不得再用全局一次性语义否定消息续作')
+  for (const obsolete of ['均为一次性委派（不可再嵌套委派）', '该子会话可经消息继续协作']) {
+    assert.equal(text.includes(obsolete), false, `公告不得残留误导续作边界的旧文案「${obsolete}」：${text}`)
+  }
 })
 
 await okAsync('compose 重构等价性：启动快照字段形状与 registered 内容锁定（v0.4/AC-13 起点）', async () => {
@@ -3589,7 +3586,7 @@ await okAsync('compose recompose 的角色校验：新表中未注册 provider �
   }
 })
 
-// --- v0.6 T4：契约自检（dsh ≥0.2.1）——缺 agentPresets 服务必须 fail-loud 但不抛 ---
+// --- v0.6 T4：agentPresets 契约自检——服务缺席必须 fail-loud 但不抛 ---
 await okAsync('v0.6 契约自检：无 agentPresets 服务 → warn + 角色全 failed + 报告仍写出（v0.6/A12/A17）', async () => {
   const tmp = await mkdtemp(join(tmpdir(), 'dsh-rg-v6-contract-'))
   const prevHome = process.env.DSH_HOME
@@ -3610,9 +3607,11 @@ await okAsync('v0.6 契约自检：无 agentPresets 服务 → warn + 角色全 
     assert.deepEqual(report.registered, [], 'registered 必须为空')
     assert.deepEqual(report.failed, Object.keys(DEFAULT_ROLES), '角色必须全部进 failed[]（fail-loud，不静默）')
     assert.ok(
-      fake.logs.warn.some((m) => m.includes('0.2.1') && m.includes('agentPresets')),
-      `必须有一条明确的 0.2.1 契约警告，实为：${JSON.stringify(fake.logs.warn)}`,
+      fake.logs.warn.includes('dsh-rolegroup: agentPresets 服务缺席或超时；角色不注册，其余功能降级'),
+      `必须精确报告 agentPresets 服务缺席或超时，实为：${JSON.stringify(fake.logs.warn)}`,
     )
+    assert.equal(fake.logs.warn.some((m) => m.includes('0.2.1')), false,
+      `运行期诊断不得再把真实故障归因到旧版本：${JSON.stringify(fake.logs.warn)}`)
   } finally {
     __setTestOverrides(undefined)
     if (prevHome === undefined) delete process.env.DSH_HOME
@@ -4201,7 +4200,7 @@ await okAsync('v0.6 契约缺席时重组装：failed[] 仍须全量（fail-loud
   })
   try {
     const fake = makeComposeCtx({
-      agentPresets: null, // 契约缺席（0.2.0 场景）
+      agentPresets: null, // agentPresets 服务缺席场景
       loader: makeContractLoader(),
       injectImpl: (deps, cb) => { setTimeout(() => cb({ agentPresets: undefined }), 5) },
     })
@@ -4281,8 +4280,8 @@ await okAsync('build-client: node 侧模拟 __ModuleLoader__ 消费产物——f
   const srcMod = await import(new URL('../src/client/index.js', import.meta.url))
   assert.ok(Array.isArray(exported.inject), 'exports.inject 须为数组')
   assert.deepEqual(exported.inject, srcMod.inject, '产物 inject 须与 src/client/index.js 声明一致')
-  assert.deepEqual(exported.inject, ['slots', 'locale', 'remote', 'remote.session', 'configForms'],
-    '0.1.7 的 5 元素：settingsScope 已被 configForms 取代')
+  assert.deepEqual(exported.inject, ['slots', 'locale', 'remote', 'remote.models', 'configForms'],
+    '0.3.0 的 5 元素：模型目录服务为 remote.models，settingsScope 已被 configForms 取代')
 })
 
 // --- 「配置文件」查看器：host 侧快照纯函数 + 只读路由 ---
@@ -4296,7 +4295,8 @@ await okAsync('build-client: node 侧模拟 __ModuleLoader__ 消费产物——f
 // getSnapshot() → {status,value,base,user,revision,writable,mode}；subscribe(cb)→退订；
 // mutate(ops, expectedRevision)；unset 语义 = 清用户层该路径、解析值回落到 base）。
 // 本桩如实模拟「unset → 回落 base」，否则重置用例会假绿。
-// 假 ctx 只提供 remote.session.modelCatalog()。全部离线、零真实计时器（setImmediate 仅作微任务冲刷，沿用既有先例）。
+// 假 ctx 提供 remote.models.catalog()；旧 remote.session.modelCatalog() 是一调就抛的 poison pill。
+// 全部离线、零真实计时器（setImmediate 仅作微任务冲刷，沿用既有先例）。
 import { RolegroupCardController } from '../src/client/controller.js'
 
 const SECTION_ALL = () => rolesToSection(mergeRoles(undefined).roles) // 全量内置表（每个用例独立拷贝）
@@ -4361,7 +4361,16 @@ function makeFakeClientCtx(catalogResult) {
   const calls = []
   return {
     calls,
-    remote: { session: { modelCatalog: async () => { calls.push(1); return catalogResult } } },
+    remote: {
+      models: { catalog: async () => {
+        calls.push('models/catalog')
+        return typeof catalogResult === 'function' ? catalogResult() : catalogResult
+      } },
+      session: { modelCatalog: async () => {
+        calls.push('session/modelCatalog')
+        throw new Error('legacy remote.session.modelCatalog must not be called')
+      } },
+    },
   }
 }
 
@@ -4398,7 +4407,7 @@ ok('controller: 投影初始态——available/writable 取自 scope、rows=生�
   assert.equal(proj.catalog.status, 'idle')
   assert.deepEqual(proj.catalog.groups, [])
   assert.equal(proj.catalog.partial, false)
-  assert.equal(ctx.calls.length, 0, '未订阅（卡片未展开）前不得调用 modelCatalog')
+  assert.equal(ctx.calls.length, 0, '未订阅（卡片未展开）前不得拉取模型目录')
 })
 
 ok('controller: editRole 更新该行投影并置 dirty；discard 回落生效值（v0.3/AC-21）', () => {
@@ -4567,7 +4576,7 @@ await okAsync('controller: catalog 懒加载 + 合并——ready/partial、已�
   const unsubscribe = face.hooks.rolegroupCard.subscribe(() => notices.push(1))
   assert.equal(typeof unsubscribe, 'function', 'subscribe 必须返回退订函数')
   await flushMicrotasks()
-  assert.ok(ctx.calls.length >= 1, '卡片展开（首次订阅）后必须懒拉取一次')
+  assert.deepEqual(ctx.calls, ['models/catalog'], '卡片展开（首次订阅）后必须且只能调用 models/catalog')
   const proj = face.hooks.rolegroupCard.getSnapshot()
   assert.equal(proj.catalog.status, 'ready')
   assert.equal(proj.catalog.partial, true, 'failures 非空必须 partial 警示（不阻断）')
@@ -5295,11 +5304,11 @@ await okAsync('role-settings-ui-0.13.0/T3-5: 起草后不可写仍显示同一�
 
 await okAsync('role-settings-ui-0.13.0/T3-6: 目录 reject 可文本编辑，重试目录不清草稿（AC-09/12）', async () => {
   let attempts = 0
-  const ctx = { remote: { session: { modelCatalog: async () => {
+  const ctx = makeFakeClientCtx(() => {
     attempts += 1
     if (attempts === 1) throw new Error('catalog unavailable')
     return { ok: true, value: { groups: [{ id: 'kimi-coding', models: [{ id: 'k3.1-pro' }] }], failures: [] } }
-  } } } }
+  })
   const face = new RolegroupCardController(
     makeFakeScope({ value: SECTION_ALL(), base: SECTION_ALL() }), ctx,
   ).inject()
@@ -5314,6 +5323,7 @@ await okAsync('role-settings-ui-0.13.0/T3-6: 目录 reject 可文本编辑，重
   face.editRole('coder', 'model', 'text-fallback-model')
   await face.retryCatalog()
   proj = face.hooks.rolegroupCard.getSnapshot()
+  assert.deepEqual(ctx.calls, ['models/catalog', 'models/catalog'], '初次拉取与重试都必须走 models/catalog')
   assert.equal(proj.catalog.status, 'ready')
   assert.equal(proj.selectedToolName, 'coder')
   assert.equal(proj.selectedRow.summary, 'catalog draft')
@@ -5674,8 +5684,8 @@ ok('controller: 零浏览器依赖——controller.js 全文无 document/window/
 await okAsync('client-index: 槽位注册参数与 v0.4 契约一致——5 元素 inject / settings.section / id / whileServed 门控（v0.4/AC-17、AC-18）', async () => {
   const src = readFileSync(fileURLToPath(new URL('../src/client/index.js', import.meta.url)), 'utf8')
   const srcMod = await import(new URL('../src/client/index.js', import.meta.url))
-  assert.deepEqual(srcMod.inject, ['slots', 'locale', 'remote', 'remote.session', 'configForms'],
-    'inject 服务清单须为 0.1.7 的 5 元素：settingsScope 已被 configForms 取代')
+  assert.deepEqual(srcMod.inject, ['slots', 'locale', 'remote', 'remote.models', 'configForms'],
+    'inject 服务清单须为 0.3.0 的 5 元素：模型目录服务为 remote.models，settingsScope 已被 configForms 取代')
   for (const needle of [
     "ctx.locale.register('rolegroup', { zh, en })",
     "'dsh-rolegroup: dictionaries'",
@@ -5762,6 +5772,48 @@ await okAsync('docs: MODELS 表 = 内置默认（单一事实源）+ 中英一�
   assert.equal(existsSync(join(root, 'STYLE.md')), false, 'STYLE.md 不得出现在仓库里（应放 AGENTS.local.md）')
 })
 
+await okAsync('docs: README dsh 徽章/要求与 package/lock engines.dsh 下界一致', async () => {
+  const root = fileURLToPath(new URL('..', import.meta.url))
+  const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+  const lock = JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8'))
+  const range = pkg.engines?.dsh
+  const lowerBound = /^\s*>=\s*(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\s*$/.exec(range)?.[1]
+  const badgeRe = /^  <img src="https:\/\/img\.shields\.io\/badge\/dsh-[^"]+" alt="dsh >= (\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)">$/m
+  const requirementRes = {
+    'README.md': /^> 本文描述 \*\*[^*]+\*\*。要求 dsh \*\*≥ (\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\*\*（实测 [^）]+）。$/m,
+    'README.en.md': /^> This README describes \*\*[^*]+\*\*\. Requires dsh \*\*≥ (\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\*\* \(verified on [^)]+\)\.$/m,
+  }
+  const readBounds = (file) => {
+    const md = readFileSync(join(root, file), 'utf8')
+    return {
+      badgeAlt: badgeRe.exec(md)?.[1],
+      requirement: requirementRes[file].exec(md)?.[1],
+    }
+  }
+  assert.deepEqual({
+    lockRange: lock.packages?.['']?.engines?.dsh,
+    'README.md': readBounds('README.md'),
+    'README.en.md': readBounds('README.en.md'),
+  }, {
+    lockRange: range,
+    'README.md': { badgeAlt: lowerBound, requirement: lowerBound },
+    'README.en.md': { badgeAlt: lowerBound, requirement: lowerBound },
+  }, `README 徽章/要求与 package-lock 根包必须跟随 package.json engines.dsh=${range}`)
+})
+
+await okAsync('docs: ADVANCED 双版链接、文件存在与公开面卫生', async () => {
+  const root = fileURLToPath(new URL('..', import.meta.url))
+  for (const [readme, advanced] of [['README.md', 'ADVANCED.md'], ['README.en.md', 'ADVANCED.en.md']]) {
+    const md = readFileSync(join(root, readme), 'utf8')
+    const link = new RegExp(`\\]\\((?:\\./)?${advanced.replaceAll('.', '\\.')}(?:#[^)]+)?\\)`)
+    assert.match(md, link, `${readme} 必须链接 ${advanced}`)
+    assert.ok(existsSync(join(root, advanced)), `${advanced} 必须存在于仓库根目录`)
+    const doc = readFileSync(join(root, advanced), 'utf8')
+    const leaked = [...doc.matchAll(/\]\(((?:docs|plans|evals|\.handoff|\.dsh)\/[^)]*)\)/g)].map((m) => m[1])
+    assert.deepEqual(leaked, [], `${advanced} 不得链接未公开目录：${leaked.join(', ')}`)
+  }
+})
+
 await okAsync('docs: README.md 与 README.en.md 章节编号 parity（双语防漂移）', async () => {
   // 双语 README 最大的风险是"只改一份"。用**语言无关的章节编号**做锚：
   // 两份必须节数相同、编号逐项相同、且每节都有实质正文（防占位空节漂移）。
@@ -5815,10 +5867,12 @@ ok('docs: README 中英图片引用落到 assets/（防止搬图/改名后公开
   }
 })
 
-await okAsync('docs: README 锁 Team/init/备用链用户语义，CHANGELOG 分开定位 0.15 与 0.14 历史', async () => {
+await okAsync('docs: ADVANCED 锁 Team/init/备用链用户语义，CHANGELOG 分开定位 0.15 与 0.14 历史', async () => {
   const root = fileURLToPath(new URL('..', import.meta.url))
   const zhReadme = readFileSync(join(root, 'README.md'), 'utf8')
   const enReadme = readFileSync(join(root, 'README.en.md'), 'utf8')
+  const zhAdvanced = readFileSync(join(root, 'ADVANCED.md'), 'utf8')
+  const enAdvanced = readFileSync(join(root, 'ADVANCED.en.md'), 'utf8')
   const changelog = readFileSync(join(root, 'CHANGELOG.md'), 'utf8')
   const headingBlock = (md, heading) => {
     const start = md.indexOf(heading)
@@ -5827,16 +5881,16 @@ await okAsync('docs: README 锁 Team/init/备用链用户语义，CHANGELOG 分�
     const next = tail.search(/^#{2,3} /m)
     return next === -1 ? tail : tail.slice(0, next)
   }
-  const zhFallback = headingBlock(zhReadme, '### 备用模型链')
-  const enFallback = headingBlock(enReadme, '### Fallback chains')
+  const zhFallback = headingBlock(zhAdvanced, '### 备用模型链')
+  const enFallback = headingBlock(enAdvanced, '### Fallback chains')
   for (const [file, block, patterns] of [
-    ['README.md', zhFallback, [
+    ['ADVANCED.md', zhFallback, [
       /备用链仅在角色配置提供 fallbackModels 时生效/, /不继承内置链/,
       /降级与模型未广告预警可并存/, /预检风险使用实际备用路由/,
       /启动时/, /面板变更触发重组装/,
       /子任务开始执行后[^。\n]*429[^。\n]*不会自动换模型重试/,
     ]],
-    ['README.en.md', enFallback, [
+    ['ADVANCED.en.md', enFallback, [
       /Fallback chains apply only when a role configuration provides fallbackModels/,
       /does not inherit the built-in chain/, /degraded and model-unadvertised warnings can coexist/,
       /preflight risk names the actual fallback route/, /at startup/, /panel change triggers recomposition/,
@@ -5848,10 +5902,10 @@ await okAsync('docs: README 锁 Team/init/备用链用户语义，CHANGELOG 分�
   assert.match(zhReadme, /无法复现的按 UNVERIFIED 处理/)
   assert.match(enReadme, /unreproducible facts are marked UNVERIFIED/)
 
-  const zhTeam = headingBlock(zhReadme, '### Team 兼容（按角色开启）')
-  const enTeam = headingBlock(enReadme, '### Team compatibility (per-role opt-in)')
+  const zhTeam = headingBlock(zhAdvanced, '### Team 兼容（按角色开启）')
+  const enTeam = headingBlock(enAdvanced, '### Team compatibility (per-role opt-in)')
   for (const [file, block, patterns] of [
-    ['README.md', zhTeam, [
+    ['ADVANCED.md', zhTeam, [
       /`teamCompatible` 默认关闭/, /普通委派保持关闭/, /Team 消息或共享任务/, /按角色勾选/,
       /保存后对新会话生效/, /不会自动开启根会话 Team mode/,
       /`team_task_\*`/, /只在根会话 Team mode 下出现/, /角色仍不能再派生子会话/,
@@ -5859,7 +5913,7 @@ await okAsync('docs: README 锁 Team/init/备用链用户语义，CHANGELOG 分�
       /实测环境中/, /`standard` 可用/, /`minimal` 缺 control/, /缺失时仅该角色注册失败/,
       /日志给出具体原因/, /`\/rolegroup doctor` 报告失败/, /其它角色继续/,
     ]],
-    ['README.en.md', enTeam, [
+    ['ADVANCED.en.md', enTeam, [
       /`teamCompatible` is off by default/, /ordinary delegation/, /Team messages or shared tasks/, /per role/,
       /Saving applies to new sessions/, /does not turn on Team mode for the root session/,
       /`team_task_\*`/, /only in root session Team mode/, /roles still cannot spawn child sessions/,
@@ -5872,12 +5926,12 @@ await okAsync('docs: README 锁 Team/init/备用链用户语义，CHANGELOG 分�
     for (const pattern of patterns) assert.match(block, pattern, `${file} Team 小节缺少用户语义 ${pattern}`)
   }
 
-  const zhInit = zhReadme.split('\n').find((line) => line.startsWith('`/rolegroup init` 打印'))
-  const enInit = enReadme.split('\n').find((line) => line.startsWith('`/rolegroup init` prints'))
-  assert.ok(zhInit && enInit, '两版 README 都必须保留 init 导出说明')
+  const zhInit = zhAdvanced.split('\n').find((line) => line.startsWith('`/rolegroup init` 打印'))
+  const enInit = enAdvanced.split('\n').find((line) => line.startsWith('`/rolegroup init` prints'))
+  assert.ok(zhInit && enInit, '两版 ADVANCED 都必须保留 init 导出说明')
   for (const [file, line, needles] of [
-    ['README.md', zhInit, ['供留档或比对', '不写文件', '显式 `teamCompatible:true` 会导出', '缺省或 `false` 省略该键']],
-    ['README.en.md', enInit, ['archiving or comparison', 'writes no file', 'Explicit `teamCompatible:true` is exported', 'missing or `false` values omit the key']],
+    ['ADVANCED.md', zhInit, ['供留档或比对', '不写文件', '显式 `teamCompatible:true` 会导出', '缺省或 `false` 省略该键']],
+    ['ADVANCED.en.md', enInit, ['archiving or comparison', 'writes no file', 'Explicit `teamCompatible:true` is exported', 'missing or `false` values omit the key']],
   ]) {
     for (const needle of needles) assert.ok(line.includes(needle), `${file} init 说明缺少「${needle}」`)
   }
@@ -5911,7 +5965,9 @@ await okAsync('docs: README 锁 Team/init/备用链用户语义，CHANGELOG 分�
   assert.ok(firstVersion > 0, 'CHANGELOG 必须有版本块')
   const preamble = changelog.slice(0, firstVersion)
   assert.doesNotMatch(preamble, /0\.7\.0|dist-tags|npm[^\n]*latest/i, 'CHANGELOG 顶部不得保留内部里程碑史或动态 npm 注记')
-  assert.ok(changelog.slice(firstVersion).startsWith('## [0.16.0] — 2026-12-09'), '说明后必须直接进入最新 release 发布准备日')
+  const versionHeadings = [...changelog.matchAll(/^## \[[^\]]+\].*$/gm)].map((match) => match[0])
+  assert.deepEqual(versionHeadings.slice(0, 2), ['## [Unreleased]', '## [0.16.0] — 2026-12-09'],
+    'CHANGELOG 前两个版本块必须依次是 Unreleased 与最新 release 发布准备日')
 
   const changelogBlock = (version) => {
     const heading = `## [${version}]`
@@ -6195,7 +6251,10 @@ await okAsync('client-bundle: 重建产物仍满足 wrapper 形状且内联 v0.4
   assert.ok(/name:\s*["']settings\.section["']/.test(bundle), '产物须内联 settings.section 槽位名')
   assert.ok(bundle.includes('whileServed'), '产物须含 configForms.whileServed 门控')
   assert.ok(bundle.includes('configForms'), '产物须含 configForms 服务用法')
-  assert.ok(bundle.includes('remote.session'), '产物须含 5 元素 inject 清单（remote.session）')
+  assert.ok(bundle.includes('remote.models'), '产物须含 5 元素 inject 清单（remote.models）')
+  assert.ok(/this\.ctx\.remote\.models\.catalog\s*\(/.test(bundle), '产物须调用 remote.models.catalog()')
+  assert.equal(/this\.ctx\.remote\.session\.modelCatalog\s*\(/.test(bundle), false,
+    '产物不得保留 remote.session.modelCatalog() 可执行调用')
   assert.ok(bundle.includes('dsh-rolegroup: dictionaries'), '产物须含词典注册 effect 标签')
   // 旧契约必须彻底消失（0.1.7 全树已不存在这些名字）
   for (const dead of ['settings.plugin.item', 'settingsScope']) {
@@ -6284,7 +6343,7 @@ await okAsync('client-bundle: 真实产物的头部渲染出「角色配置 v<�
       // icon 通道的异步注册也走这里：按槽位名分流，卡片只认 settings.section。
       register: (options, component) => { if (options?.name === 'settings.section') registered = { options, component } },
     },
-    remote: { session: { modelCatalog: async () => ({ ok: true, value: { groups: [], failures: [] } }) } },
+    remote: { models: { catalog: async () => ({ ok: true, value: { groups: [], failures: [] } }) } },
   })
   await injectCb()
   assert.ok(registered, 'inject 回调必须注册设置页组件')
@@ -6427,7 +6486,7 @@ renderClient.apply({
     inject: (_name, cb) => { renderInject = cb },
     register: (options, component) => { if (options?.name === 'settings.section') renderRegistration = { options, component } },
   },
-  remote: { session: { modelCatalog: async () => ({ ok: true, value: { groups: [], failures: [] } }) } },
+  remote: { models: { catalog: async () => ({ ok: true, value: { groups: [], failures: [] } }) } },
 })
 await renderInject()
 assert.ok(renderRegistration, 'T4 前置：真实产物必须注册 settings.section')
@@ -6601,6 +6660,30 @@ ok('v0.15.2/G3: catalog error / routeGaps / notWritable 的渲染与按钮接线
     && collectRenderedText(node).includes(renderZh.notWritable)), '不可写必须渲染提示')
   const saveBtn = rendered.nodes.find((node) => node.type === 'button' && node.props.className === 'dsh-rg-save')
   assert.ok(saveBtn && saveBtn.props.disabled === true, '不可写时保存必须禁用')
+})
+
+await okAsync('models.catalog 缺席：目录进入 error，真实面板仍渲染错误提示且不回落旧 API', async () => {
+  let legacyCalls = 0
+  const ctx = { remote: { session: { modelCatalog: async () => {
+    legacyCalls += 1
+    return { ok: true, value: { groups: [], failures: [] } }
+  } } } }
+  const scope = makeFakeScope({ value: SECTION_ALL(), base: SECTION_ALL(), user: undefined })
+  const controller = new RolegroupCardController(scope, ctx)
+  const face = controller.inject()
+  face.hooks.rolegroupCard.subscribe(() => {})
+  await flushMicrotasks()
+  const projection = face.hooks.rolegroupCard.getSnapshot()
+  assert.equal(projection.catalog.status, 'error', 'remote.models 缺席必须留在目录 error 态')
+  assert.equal(legacyCalls, 0, 'remote.models 缺席时不得回落 remote.session.modelCatalog')
+  assert.equal(projection.rows.length, BUILTIN_COUNT, '目录服务缺席不得丢掉角色投影')
+  const rendered = renderWiredCard(controller)
+  const alert = rendered.nodes.find((node) => node.props?.role === 'alert'
+    && collectRenderedText(node).includes(renderZh.catalogError))
+  assert.ok(alert, '目录服务缺席时真实面板必须渲染原有错误提示')
+  assert.ok(rendered.nodes.some((node) => node.props?.['data-role-card'] === 'coder'),
+    '目录服务缺席时角色卡片墙仍须渲染')
+  controller.dispose()
 })
 
 ok('v0.15.2/G4: save/discard/restore 按钮 onClick 真的派发对应动作', () => {
@@ -7355,6 +7438,16 @@ function satisfiesLowerBound(range, version) {
 
 await okAsync('engines.dsh 必须覆盖当前部署树版本（含 prerelease 语义；v0.7/AC-11）', async () => {
   const pkg = JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8'))
+  assert.equal(pkg.engines?.dsh, '>=0.3.0-rc.1', '最低 dsh 必须精确锁定为 >=0.3.0-rc.1')
+  const boundaryVersions = ['0.2.2', '0.2.3-alpha.4', '0.3.0-alpha.1', '0.3.0-rc.1']
+  const boundaryResults = Object.fromEntries(boundaryVersions.map((version) => [
+    version, satisfiesLowerBound(pkg.engines.dsh, version),
+  ]))
+  console.log(`    engines.dsh=${pkg.engines.dsh} 边界: ${JSON.stringify(boundaryResults)}`)
+  for (const version of ['0.2.2', '0.2.3-alpha.4', '0.3.0-alpha.1']) {
+    assert.equal(boundaryResults[version], false, `${version} 不得满足 ${pkg.engines.dsh}`)
+  }
+  assert.equal(boundaryResults['0.3.0-rc.1'], true, `0.3.0-rc.1 必须满足 ${pkg.engines.dsh}`)
   let deployed
   try {
     deployed = execFileSync('dsh', ['--version'], { encoding: 'utf8' }).trim()
@@ -7372,11 +7465,11 @@ await okAsync('engines.dsh 必须覆盖当前部署树版本（含 prerelease �
     `engines.dsh=${pkg.engines?.dsh} 不覆盖当前部署版本 ${deployed}——`
     + '插件市场/管理器按它判兼容，写错会让插件卡片显示「异常」并跳过 meta',
   )
-  // prerelease 部署时，下界必须显式含 prerelease 标识：`>=0.2.1` 满足不了 `0.2.1-rc.2`
+  // prerelease 部署时，下界必须显式含 prerelease 标识：`>=0.3.0` 满足不了 `0.3.0-rc.1`
   if (deployed.includes('-')) {
     assert.ok(
       /-/.test(String(pkg.engines.dsh).replace(/^>=/, '')),
-      `部署版本是 prerelease（${deployed}），engines.dsh 下界也必须写成 prerelease（如 >=0.2.1-rc.1），`
+      `部署版本是 prerelease（${deployed}），engines.dsh 下界也必须写成 prerelease（如 >=0.3.0-rc.1），`
       + '否则 semver 规则下永远不满足',
     )
   }

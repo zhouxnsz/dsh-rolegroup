@@ -21,8 +21,8 @@ import { createStatsRemoteContribution } from '../../lib/stats-contract.js'
 const ROLEGROUP_CLIENT_NS = 'dsh-rolegroup'
 
 // inject 是**服务名**（cordis fiber 级）——包名图边在 package.json 的 `dsh.client.inject` 里，两者语义不同。
-// remote.session 供 controller 拉 modelCatalog；configForms 是 0.1.7 的 settings 客户端基线服务。
-export const inject = ['slots', 'locale', 'remote', 'remote.session', 'configForms']
+// remote.models 供 controller 拉取模型目录；configForms 是 0.1.7 的 settings 客户端基线服务。
+export const inject = ['slots', 'locale', 'remote', 'remote.models', 'configForms']
 
 /** 正式统计 Remote 的独立 effect；mount 失败只写 stats 状态，不在 mount 后自动读取。 */
 export function installStatsClient(ctx, controller) {

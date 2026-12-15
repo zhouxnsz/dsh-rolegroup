@@ -115,7 +115,7 @@ function createSnapshotStore(getProjection, onFirstSubscribe) {
  *     catalog: {status:'idle'|'loading'|'ready'|'error', groups, partial}, basePresent }
  */
 export class RolegroupCardController {
-  /** @param scope `ctx.configForms.get('dsh-rolegroup')`（面：getSnapshot/subscribe/mutate/unset）  @param ctx 浏览器插件 ctx（remote.session） */
+  /** @param scope `ctx.configForms.get('dsh-rolegroup')`（面：getSnapshot/subscribe/mutate/unset）  @param ctx 浏览器插件 ctx（remote.models） */
   constructor(scope, ctx, options = {}) {
     this.scope = scope
     this.ctx = ctx
@@ -131,10 +131,10 @@ export class RolegroupCardController {
     this.failureKind = null
     this.succeeded = false
     this.conflicted = false
-    this.catalogGroups = []        // modelCatalog 原始 groups
-    this.catalogDefault = undefined // modelCatalog.default（部署默认路由，用于一键补齐）
+    this.catalogGroups = []        // models.catalog 原始 groups
+    this.catalogDefault = undefined // models.catalog.default（部署默认路由，用于一键补齐）
     this.catalogPartial = false
-    this.catalogFailures = []      // modelCatalog.failures（拉取失败的 provider，id=provider id）
+    this.catalogFailures = []      // models.catalog.failures（拉取失败的 provider，id=provider id）
     this.catalogStatus = 'idle'
     this.lastTakeover = this.scope.getSnapshot().value?.enabled === true
     this.saveGeneration = 0
@@ -422,7 +422,7 @@ export class RolegroupCardController {
 
   /**
    * 一键补齐：把 provider 未注册的行改成当前可用路由。
-   * 优先用部署默认路由（modelCatalog.default），否则取第一个可用 provider 的第一个模型。
+   * 优先用部署默认路由（models.catalog.default），否则取第一个可用 provider 的第一个模型。
    * 只改草稿，用户仍需点「保存」才生效。
    */
   fillUnavailableRoutes() {
@@ -664,7 +664,7 @@ export class RolegroupCardController {
     this.catalogPartial = false
     this.publish()
     try {
-      const response = await this.ctx.remote.session.modelCatalog()
+      const response = await this.ctx.remote.models.catalog()
       if (generation !== this.catalogGeneration || this.disposed) return
       if (response && response.ok) {
         this.catalogGroups = response.value?.groups ?? []

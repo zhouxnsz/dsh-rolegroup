@@ -3,6 +3,21 @@
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 版本纪律见 `AGENTS.md`「提交与发布」。
 
+## [Unreleased]
+
+### Breaking
+
+- 最低 dsh 提升到 `0.3.0-rc.1`；`0.2.x` 不再支持。
+
+### Fixed
+
+- 模型目录改用 `remote.models.catalog()`，修复 dsh 0.3.0-rc.1 上设置页「角色配置」的目录拉取失败；不再调用已移除的 `remote.session.modelCatalog()`。
+- 角色公告明确所有角色子会话均可由父会话用 `send_message` 续作，Team-compatible 仅表示保留 control 工具并能主动联系其它会话；persona、agentPresets 与默认 preset 的诊断不再归因旧版本。
+
+The minimum DSH version is now `0.3.0-rc.1`; `0.2.x` is no longer supported. The settings panel loads its model catalog through `remote.models.catalog()`, fixing catalog fetch failures on DSH `0.3.0-rc.1`. Role announcements now state that every role child can be continued by its parent via `send_message`; Team-compatible only retains the control tool for proactive messages. Runtime diagnostics no longer blame older DSH versions for persona, agentPresets, or base-preset failures.
+
+---
+
 ## [0.16.0] — 2026-12-09
 
 ### Added

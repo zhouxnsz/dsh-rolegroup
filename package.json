@@ -36,6 +36,10 @@
     "cordis.patch.yml",
     "locale",
     "README.md",
+    "README.en.md",
+    "CONTRIBUTING.md",
+    "ADVANCED.md",
+    "ADVANCED.en.md",
     "MODELS.md",
     "MODELS.en.md",
     "CHANGELOG.md",
@@ -72,7 +76,7 @@
     "@deepseek-ai/schemastery": "^3.18.1"
   },
   "engines": {
-    "dsh": ">=0.2.1-rc.1"
+    "dsh": ">=0.3.0-rc.1"
   },
   "publishConfig": {
     "access": "public"

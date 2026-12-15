@@ -8,7 +8,7 @@
 
 dsh 的**角色化委派插件**：角色 = 名字 + 绑定模型 + persona；每个角色 = 一个宿主
 `dsh-tool-subagent` 实例 + 一个**自动生成的 Agent Preset**（persona 住在后者），**角色名即工具名**。
-**要求 dsh ≥ 0.2.1-rc.1**（0.2.1 系列起委派工具拒绝内联 persona）。定位与用法见 [README](./README.md) §1。
+**要求 dsh ≥ 0.3.0-rc.1**（模型目录走 `remote.models.catalog()` 等上游面按该线对齐；persona 自 0.2.1 起由 Agent Preset 承载是另一项历史约束）。定位与用法见 [README](./README.md) §1。
 
 ## 架构地图
 
@@ -52,7 +52,7 @@ dsh 的**角色化委派插件**：角色 = 名字 + 绑定模型 + persona；�
 | **不注册 MCP server、不批量注入工具** | 会把工具列表、权限面、prompt 预算一起撑大；角色工具已 7 个；继续增长时应考虑「单工具 + 角色目录」（backlog） |
 | **不写项目级状态目录**（`.rolegroup/` 之类） | 我们是路由层，不是运行时状态机 |
 | **不接管主会话的 Agent Preset** | 显式 preset 是**替换**父组合（见坑清单）；接管等于替用户选模式 |
-| **不为旧 dsh 线保留双形态分支** | v0.6 起只支持 ≥0.2.1：旧线 fail-loud，而不是半残运行 |
+| **不为旧 dsh 线保留双形态分支** | 当前只支持 ≥0.3.0-rc.1：旧线 fail-loud，而不是半残运行 |
 | **不用工具面白名单表达权限边界** | 见「贡献 · 权限相关」：只读用会话级 permission preset |
 
 对照：`oh-my-deepseekharness`（omd）走的是相反的「大而全」路线（33 角色卡 + 58 MCP 工具 + HUD +
@@ -115,11 +115,10 @@ graph/team 运行时）。它有值得学的点（**能力矩阵进系统提示*
   register**：直接 register 未声明槽会 throw，宿主回收该 effect，图标整个运行期回退成默认齿轮
   （2026-12-04 实测）。组件是 settings-nav-icon.js 导出的真 React 组件（顶层 `import * as React from
   'react'`——client 环境不存在全局 React 注入点，上一版那么取导致图标渲染为空，2026-11-19 实证）。
-  index.js 经动态 import 取 NavGlyph 并 catch 兜底，node 测试不加载该模块。**低版本 dsh（< rc.5）上
-  inject 等不到声明 = 静默 no-op**，角色功能不受影响，故 engines.dsh 维持 `>=0.2.1-rc.1`、不强制抬到 rc.5。
-- **`engines.dsh` 的 semver 坑**：`>=0.2.1` **不包含** `0.2.1-rc.2`（prerelease 被排除）。插件市场/
+  index.js 经动态 import 取 NavGlyph 并 catch 兜底，node 测试不加载该模块。
+- **`engines.dsh` 的 semver 坑**：`>=0.3.0` **不包含** `0.3.0-rc.1`（prerelease 被排除）。插件市场/
   插件管理器按 `engines.dsh` 判兼容，写错会让插件卡片直接显示「异常」并跳过 meta（连图标都不读）。
-  当前范围是 `>=0.2.1-rc.1`。
+  当前范围是 `>=0.3.0-rc.1`。
 - **内置链便宜档优先**：`deepseek-flash` → `deepseek-v4-pro`，v4-pro 只在 flash 不可用时兜底（额度价值判断：
   v4-pro 在 coding 榜排名低于 flash，且无专属订阅，不作为默认第一兜底）。
 - **备用链只能指向 dsh 自带的两个 DeepSeek provider**：`deepseek-account`（账号登录，**链首**）与
@@ -147,7 +146,7 @@ graph/team 运行时）。它有值得学的点（**能力矩阵进系统提示*
   内置行没有删除按钮（`mergeRoles` 以内置为底，删了只会回落）；**不要**再引入"继承区/只读清单"那种
   特殊通道——用户实测两次找不到，等于没做。
 - **面板的「按可用模型补齐」只改草稿**（`fillUnavailableRoutes`）：缺口判定 = provider 不在
-  `modelCatalog.groups`（已注册 provider 清单）里；补齐目标 = `modelCatalog.default`，没有则第一个可用
+  `models.catalog()` 返回的 `groups`（已注册 provider 清单）里；补齐目标 = 返回的 `default`，没有则第一个可用
   provider 的第一个模型；换模型会清掉旧 `reasoningEffort`（新模型未必支持）。写入仍走用户点「保存」，
   不要改成自动保存。
 - **插件不注册任何 HTTP 路由**（v0.11 起）。之前那条只读的 `/api/dsh-rolegroup/config` 随配置文件层
