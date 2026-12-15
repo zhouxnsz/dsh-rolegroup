@@ -3,7 +3,7 @@
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 版本纪律见 `AGENTS.md`「提交与发布」。
 
-## [Unreleased]
+## [0.17.0] — 2026-12-15
 
 ### Breaking
 
