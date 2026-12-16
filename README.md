@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/dsh-rolegroup"><img src="https://img.shields.io/badge/version-0.17.0-4D6BFE" alt="version 0.16.0"></a>
+  <a href="https://www.npmjs.com/package/dsh-rolegroup"><img src="https://img.shields.io/badge/version-0.18.0-4D6BFE" alt="version 0.18.0"></a>
   <a href="https://www.npmjs.com/package/dsh-rolegroup"><img src="https://img.shields.io/npm/dm/dsh-rolegroup?label=downloads" alt="npm downloads"></a>
   <a href="LICENSE"><img src="https://img.shields.io/npm/l/dsh-rolegroup" alt="MIT"></a>
   <img src="https://img.shields.io/badge/dsh-%E2%89%A50.3.0--rc.1-4D6BFE" alt="dsh >= 0.3.0-rc.1">
@@ -20,7 +20,7 @@
 
 > 社区维护的 DeepSeek Harness（dsh）插件，不是 DeepSeek 官方产品。
 >
-> 本文描述 **0.17.0**。要求 dsh **≥ 0.3.0-rc.1**（实测 0.3.0-rc.1）。
+> 本文描述 **0.18.0**。要求 dsh **≥ 0.3.0-rc.1**（实测 0.3.0-rc.1）。
 
 ## 目录
 

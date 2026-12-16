@@ -1,12 +1,12 @@
 // dsh-rolegroup smoke test: 离线校验纯逻辑（jsonc 解析、角色合并、实例配置构建）。
 // 不依赖 cordis / dsh host 环境。
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, utimes, writeFile } from 'node:fs/promises'
+import { copyFile, lstat, mkdtemp, mkdir, readlink, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { dirname, join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createPruneScheduler } from '../lib/startup-scheduler.js'
 import { auditRoles, editDistance, normalizeReport, readStartupReport, renderDoctorText, startupReportPath } from '../lib/doctor.js'
 import { CONFIG_AGE_HINT_DAYS } from '../lib/doctor.js'
@@ -283,6 +283,78 @@ ok('buildInstanceConfig: Agent Preset 形状 —— agentPreset 成对 + maxDept
   assert.equal(Object.hasOwn(config.agentOptions, 'persona'), false)
   // 0.2.1-rc.1 起 modelSelectionSettings 已被 modelSelection 取代；旧键名 schema 不再消费，不得再写进实例配置
   assert.equal(Object.hasOwn(config, 'modelSelectionSettings'), false, 'modelSelectionSettings 是已退役键，不得出现在实例配置中')
+})
+
+async function makeLinkDepsSpawnFixture(prefix) {
+  const root = await mkdtemp(join(tmpdir(), prefix))
+  const repo = join(root, 'repo')
+  const deploy = join(root, 'deploy')
+  const script = join(repo, 'scripts', 'link-deployment-deps.mjs')
+  const target = join(repo, 'node_modules', '@deepseek-ai', 'schemastery')
+  await mkdir(dirname(script), { recursive: true })
+  await mkdir(dirname(target), { recursive: true })
+  await mkdir(join(deploy, 'schemastery'), { recursive: true })
+  await copyFile(fileURLToPath(new URL('../scripts/link-deployment-deps.mjs', import.meta.url)), script)
+  await writeFile(join(deploy, 'schemastery', 'package.json'), JSON.stringify({ name: '@deepseek-ai/schemastery', version: '0.0.0-new' }))
+  return {
+    root, repo, deploy, script, target,
+    run: () => spawnSync(process.execPath, [script], {
+      encoding: 'utf8', env: { ...process.env, DSH_DEPLOY_NODE_MODULES: deploy },
+    }),
+  }
+}
+
+await okAsync('link:deps spawn：悬空/异目标软链安全改指，真实目录计失败且不覆盖（0.18 审计）', async () => {
+  for (const mode of ['dangling', 'other']) {
+    const fixture = await makeLinkDepsSpawnFixture(`dsh-rg-link-${mode}-`)
+    if (mode === 'dangling') {
+      await symlink(join(fixture.root, 'missing-deployment'), fixture.target, 'dir')
+    } else {
+      const old = join(fixture.root, 'old', 'schemastery')
+      await mkdir(old, { recursive: true })
+      await writeFile(join(old, 'package.json'), JSON.stringify({ version: '0.0.0-old' }))
+      await symlink(old, fixture.target, 'dir')
+    }
+    const result = fixture.run()
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(result.stderr, '')
+    assert.ok(result.stdout.includes('已更新 1 个链接'), result.stdout)
+    assert.equal(result.stdout.includes('无需改动'), false, result.stdout)
+    assert.equal((await lstat(fixture.target)).isSymbolicLink(), true)
+    assert.equal(await readlink(fixture.target), join(fixture.deploy, 'schemastery'))
+    assert.equal(JSON.parse(readFileSync(join(fixture.target, 'package.json'), 'utf8')).version, '0.0.0-new')
+  }
+
+  const fixture = await makeLinkDepsSpawnFixture('dsh-rg-link-real-dir-')
+  await mkdir(fixture.target, { recursive: true })
+  await writeFile(join(fixture.target, 'package.json'), JSON.stringify({ version: 'local-copy' }))
+  const result = fixture.run()
+  assert.equal(result.status, 0, '既有纪律：链接失败仍 exit 0')
+  assert.equal((await lstat(fixture.target)).isDirectory(), true)
+  assert.equal(JSON.parse(readFileSync(join(fixture.target, 'package.json'), 'utf8')).version, 'local-copy')
+  assert.ok(result.stderr.includes('不覆盖'), result.stderr)
+  assert.ok(result.stdout.includes('0 个链接，1 个失败'), result.stdout)
+  assert.equal(result.stdout.includes('无需改动'), false, result.stdout)
+})
+
+await okAsync('link:deps spawn import：无 main 副作用，旧链接、目标与输出均不变（0.18 审计）', async () => {
+  const fixture = await makeLinkDepsSpawnFixture('dsh-rg-link-import-')
+  const old = join(fixture.root, 'old', 'schemastery')
+  await mkdir(old, { recursive: true })
+  await writeFile(join(old, 'package.json'), JSON.stringify({ version: '0.0.0-old' }))
+  await symlink(old, fixture.target, 'dir')
+  const importer = join(fixture.repo, 'import.mjs')
+  await writeFile(importer, `const mod = await import('./scripts/link-deployment-deps.mjs')\nif (typeof mod.findDeploymentNodeModules !== 'function') throw new Error('missing export')\n`)
+  const beforeTarget = await readlink(fixture.target)
+  const beforePackage = readFileSync(join(fixture.target, 'package.json'), 'utf8')
+  const result = spawnSync(process.execPath, [importer], {
+    encoding: 'utf8', env: { ...process.env, DSH_DEPLOY_NODE_MODULES: fixture.deploy },
+  })
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.stdout, '', 'import 不得打印 main 的链接汇总')
+  assert.equal(result.stderr, '', 'import 不得打印 main 的警告')
+  assert.equal(await readlink(fixture.target), beforeTarget)
+  assert.equal(readFileSync(join(fixture.target, 'package.json'), 'utf8'), beforePackage)
 })
 
 // 证伪：把 buildInstanceConfig 里塞回 `modelSelectionSettings: false` → 本条红（schema 不消费它，写了只会误导）
@@ -1830,6 +1902,32 @@ await okAsync('doctor: readStartupReport mtime 晚于内容记录时间 → 追�
   assert.ok(text.includes('改写过'), text)
 })
 
+await okAsync('doctor: 缺字段/非对象条目异常经读取与渲染可见，且不增加 unhealthy（0.18 审计）', async () => {
+  const tmp = await mkdtemp(join(tmpdir(), 'dsh-rg-normalize-anomalies-'))
+  const dir = join(tmp, 'plugins', 'dsh-rolegroup')
+  await mkdir(dir, { recursive: true })
+  const raw = {
+    registered: [
+      { toolName: 'broken' },
+      42,
+      { toolName: 'coder', provider: 'kimi-coding', model: 'k3.1-pro' },
+    ],
+  }
+  await writeFile(join(dir, 'last-startup.json'), JSON.stringify(raw))
+  const state = await readStartupReport({ env: { DSH_HOME: tmp } })
+  const expected = [
+    'registered[0]（broken）缺字段：provider, model，已按兜底值处理',
+    'registered[1] 不是对象，已按空条目兜底',
+    'registered[1]（未命名）缺字段：provider, model，已按兜底值处理',
+  ]
+  assert.deepEqual(state.anomalies, expected)
+  const audit = auditRoles(state.report, { providers: ['kimi-coding'], modelsOf: () => ['k3.1-pro'] })
+  assert.equal(audit.unhealthy, 2, '异常提示本身不得额外增加 unhealthy')
+  const text = renderDoctorText(state, audit)
+  for (const anomaly of expected) assert.ok(text.includes(`⚠️ ${anomaly}`), text)
+  assert.ok(text.includes('除上述 2 项外无异常'), text)
+})
+
 // --- doctor: 建议质量增强（plans/rolegroup-doctor.md T5，AC-23..AC-25）---
 // 计数口径（先于实现拍板）：
 // - AC-23「路由已声明但未激活」= 原「provider 当前未注册」硬诊断的更精确版本：providerOk 仍
@@ -2127,9 +2225,46 @@ function makeFakeCtx({ services = {}, on, effect } = {}) {
       error: (m) => logs.error.push(m),
     },
     get: (n) => resolvedServices[n],
-    plugin: async (mod, cfg) => { // 桩 fiber：记录调用但不真加载 subagent 模块
-      calls.plugin.push({ mod, cfg })
-      return { dispose: async () => {} }
+    plugin: (mod, cfg) => { // 桩 fiber：记录调用但不真加载 subagent 模块
+      if (mod?.name === 'dsh-rolegroup: stats remote') {
+        const cleanups = []
+        let cleanupTask
+        const runCleanups = () => {
+          cleanupTask ??= (async () => {
+            for (const cleanup of cleanups.splice(0).reverse()) await cleanup?.()
+          })()
+          return cleanupTask
+        }
+        const childCtx = Object.create(ctx)
+        childCtx.provide = (serviceName, value) => {
+          resolvedServices[serviceName] = value
+          const dispose = () => {
+            if (resolvedServices[serviceName] === value) delete resolvedServices[serviceName]
+          }
+          cleanups.push(dispose)
+          return dispose
+        }
+        childCtx.effect = (fn) => {
+          const cleanup = fn()
+          cleanups.push(cleanup)
+          return cleanup
+        }
+        const started = Promise.resolve().then(() => mod.apply(childCtx)).then((cleanup) => {
+          cleanups.push(cleanup)
+        }).catch(async (error) => {
+          await runCleanups()
+          throw error
+        })
+        const fiber = {
+          dispose: runCleanups,
+          then: (onFulfilled, onRejected) => started.then(() => undefined).then(onFulfilled, onRejected),
+        }
+        return fiber
+      }
+      return (async () => {
+        calls.plugin.push({ mod, cfg })
+        return { dispose: async () => {} }
+      })()
     },
     systemPrompt: { section: () => () => {} }, // 返回 dispose 桩
     on: on ?? ((event, cb) => { calls.on.push({ event, cb }) }),
@@ -2531,6 +2666,17 @@ ok('settings-table: sameSection 将 false 与缺省归一，但 false 与 true �
   assert.equal(sameSection(invalid, enabled), false, 'null → true 必须触发重组装，不得被 sameSection 短路')
   assert.equal(sameSection(missing, invalid), false, '非法 null 不得与缺省同值而跳过 mergeRoles 诊断')
   assert.equal(sameSection(invalid, missing), false)
+})
+
+ok('settings-table: readonly 缺失与 true/null 可区分，重复遗留值仍同值（0.18 审计）', () => {
+  const row = { toolName: 'coder', provider: 'p', model: 'm' }
+  const missing = { roles: [row] }
+  const enabled = { roles: [{ ...row, readonly: true }] }
+  const legacyNull = { roles: [{ ...row, readonly: null }] }
+  assert.equal(sameSection(missing, enabled), false)
+  assert.equal(sameSection(missing, legacyNull), false, 'null 不得归一成缺省')
+  assert.equal(sameSection(enabled, { roles: [{ ...row, readonly: true }] }), true)
+  assert.equal(sameSection(legacyNull, { roles: [{ ...row, readonly: null }] }), true)
 })
 
 ok('settings-table: validateSectionProblems 接受 boolean，逐类型拒绝非法 teamCompatible（v0.15/T1）', () => {
@@ -3210,6 +3356,43 @@ await okAsync('compose volatile 热更新路径：残留 readonly 也必须给�
   }
 })
 
+await okAsync('compose volatile：仅 readonly true/null 变化各处理一次，重复同值不重组装（0.18 审计）', async () => {
+  const tmp = await mkdtemp(join(tmpdir(), 'dsh-rg-readonly-only-'))
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = tmp
+  const f = makeFakeTimers()
+  const base = rolesToSection(mergeRoles(undefined).roles)
+  const entry = makeEntryConfig(base.roles, true)
+  __setTestOverrides({ debounceMs: 3000, maxWaitMs: 10000, setTimeoutFn: f.setTimeoutFn, clearTimeoutFn: f.clearTimeoutFn, watchDebounceMs: 300 })
+  try {
+    const fake = makeComposeCtx()
+    await apply(fake.ctx, entry.config)
+    f.advance(3000)
+    await waitForReport(reportPathOf(tmp))
+    const withReadonly = (value) => base.roles.map((row) => row.toolName === 'coder' ? { ...row, readonly: value } : row)
+
+    entry.setRoles(withReadonly(true)); fake.fireVolatile(); f.advance(300)
+    await waitForCond(() => fake.calls.plugin.length === BUILTIN_COUNT * 2, '仅 readonly:true 变化触发一次重组装')
+    fake.fireVolatile(); f.advance(1000)
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(fake.calls.plugin.length, BUILTIN_COUNT * 2, '重复 readonly:true 不得重复处理')
+
+    entry.setRoles(base.roles); fake.fireVolatile(); f.advance(300)
+    await waitForCond(() => fake.calls.plugin.length === BUILTIN_COUNT * 3, '移除 readonly 后回到干净表')
+    entry.setRoles(withReadonly(null)); fake.fireVolatile(); f.advance(300)
+    await waitForCond(() => fake.calls.plugin.length === BUILTIN_COUNT * 4, '仅 readonly:null 变化触发一次重组装')
+    await readReportWhen(tmp, (report) => report.problems?.length === 1 && fake.calls.plugin.length === BUILTIN_COUNT * 4)
+    fake.fireVolatile(); f.advance(1000)
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(fake.calls.plugin.length, BUILTIN_COUNT * 4, '重复 readonly:null 不得重复处理')
+    assert.equal(fake.logs.error.filter((message) => message.includes('readonly')).length, 2, 'true 与 null 各产生一次迁移提示')
+  } finally {
+    __setTestOverrides(undefined)
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
+  }
+})
+
 await okAsync('compose volatile 触发重组装：旧 fiber 全 dispose、按新表重注册、公告与报告含新模型与 settings 标注（v0.4/AC-9）', async () => {
   const tmp = await mkdtemp(join(tmpdir(), 'dsh-rg-t2-recompose-'))
   const prevHome = process.env.DSH_HOME
@@ -3337,17 +3520,17 @@ await okAsync('volatile: 300ms 防抖 + sameSection 短路——同值连发 0 �
   const prevHome = process.env.DSH_HOME
   process.env.DSH_HOME = tmp
   const f = makeFakeTimers()
-  const entry = makeEntryConfig([], false)
+  const base = rolesToSection(mergeRoles(undefined).roles)
+  const entry = makeEntryConfig(base.roles, true)
   __setTestOverrides({ debounceMs: 3000, maxWaitMs: 10000, setTimeoutFn: f.setTimeoutFn, clearTimeoutFn: f.clearTimeoutFn, watchDebounceMs: 300 })
   try {
     const fake = makeComposeCtx()
     await apply(fake.ctx, entry.config)
     f.advance(3000) // 先让 pruned===true，把防抖语义与 pruned 闸门隔离开
     await waitForReport(reportPathOf(tmp))
-    const base = rolesToSection(mergeRoles(undefined).roles)
     const v1 = { roles: base.roles.map((r) => (r.toolName === 'coder' ? { ...r, model: 'k3-v1' } : r)) }
     const v2 = { roles: base.roles.map((r) => (r.toolName === 'coder' ? { ...r, model: 'k3-v2' } : r)) }
-    // ① 同值连发 3 次（与当前生效表同值）→ sameSection 短路，0 次重组装
+    // ① 同值同来源连发 3 次 → 短路，0 次重组装
     entry.setEnabled(true); entry.setRoles(base.roles)
     fake.fireVolatile(); fake.fireVolatile(); fake.fireVolatile()
     f.advance(1000)
@@ -3369,6 +3552,40 @@ await okAsync('volatile: 300ms 防抖 + sameSection 短路——同值连发 0 �
     if (prevHome === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = prevHome
   }
+})
+
+await okAsync('volatile: 相同表从内置切 settings 仍更新 configSource，同表同来源才短路（0.18 审计）', async () => {
+  const tmp = await mkdtemp(join(tmpdir(), 'dsh-rg-source-only-'))
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = tmp
+  const f = makeFakeTimers()
+  const base = rolesToSection(mergeRoles(undefined).roles)
+  const entry = makeEntryConfig(base.roles, false)
+  __setTestOverrides({ debounceMs: 3000, maxWaitMs: 10000, setTimeoutFn: f.setTimeoutFn, clearTimeoutFn: f.clearTimeoutFn, watchDebounceMs: 300 })
+  try {
+    const fake = makeComposeCtx()
+    await apply(fake.ctx, entry.config)
+    f.advance(3000)
+    await waitForReport(reportPathOf(tmp))
+    entry.setEnabled(true); fake.fireVolatile(); f.advance(300)
+    await waitForCond(() => fake.calls.plugin.length === BUILTIN_COUNT * 2, '仅来源变化也必须重组装')
+    await readReportWhen(tmp, (report) => report.configSource?.includes('settings'))
+    fake.fireVolatile(); f.advance(1000)
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(fake.calls.plugin.length, BUILTIN_COUNT * 2, '相同表与相同来源不得重复重组装')
+  } finally {
+    __setTestOverrides(undefined)
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
+  }
+})
+
+ok('volatile: onTable 与 composing 尾随共享同表同来源判断（0.18 审计）', () => {
+  const src = readFileSync(fileURLToPath(new URL('../lib/index.js', import.meta.url)), 'utf8')
+  assert.ok(src.includes('const isCurrentTable = (section, configSource) => sameSection(section, currentSection)\n    && configSource === currentConfigSource'))
+  assert.ok(src.includes('if (isCurrentTable(section, configSource)) return'))
+  assert.ok(src.includes('if (next !== undefined && !isCurrentTable(next.section, next.configSource)) await recompose(next.section, next.configSource)'),
+    'pending 尾随不得退回只比较 section')
 })
 
 await okAsync('compose 干净环境（无第三方凭据、模型列表为空）→ 7 角色全在册、5 个降级到 deepseek-account（v0.11.4/AC-1）', async () => {
@@ -4285,6 +4502,7 @@ function makeFakeScope({ value, base, user, revision = 3, writable = true, statu
   }
   return {
     calls,
+    listenerCount: () => listeners.size,
     getSnapshot: () => snapshot,
     subscribe: (cb) => { listeners.add(cb); return () => listeners.delete(cb) },
     mutate: async (ops, expectedRevision) => {
@@ -4293,9 +4511,9 @@ function makeFakeScope({ value, base, user, revision = 3, writable = true, statu
       commit(ops)
     },
     setMutateImplementation(implementation) { mutateImplementation = implementation },
-    setWritable(nextWritable) {
+    setWritable(nextWritable, notifyScope = true) {
       snapshot = { ...snapshot, writable: nextWritable }
-      notify()
+      if (notifyScope) notify()
     },
     setStatus(nextStatus) {
       snapshot = { ...snapshot, status: nextStatus }
@@ -4777,6 +4995,23 @@ ok('controller: 未接管时 rows 直接来自内置表（客户端自带 DEFAUL
   assert.equal(fetched, 0, '未接管时不得再请求宿主（配置文件层已删除）')
 })
 
+ok('controller: 未接管恒忽略残留 roles，新增角色改名 analyst 被唯一性拒绝（0.18 审计）', () => {
+  const stale = { toolName: 'stale_role', provider: 'ghost', model: 'old' }
+  const scope = makeFakeScope({ value: { enabled: false, roles: [stale] }, base: SECTION_ALL() })
+  const controller = new RolegroupCardController(scope, IDLE_CTX())
+  const face = controller.inject()
+  const expected = Object.entries(DEFAULT_ROLES).map(([toolName, role]) => [toolName, role.provider, role.model])
+  assert.deepEqual(face.hooks.rolegroupCard.getSnapshot().rows.map((row) => [row.toolName, row.provider, row.model]), expected)
+  face.addRole()
+  assert.equal(face.hooks.rolegroupCard.getSnapshot().selectedToolName, 'role_1')
+  face.editRole('role_1', 'toolName', 'analyst')
+  const projection = face.hooks.rolegroupCard.getSnapshot()
+  assert.equal(projection.selectedToolName, 'role_1', '撞内置名时选择不得丢失')
+  assert.equal(projection.rows.filter((row) => row.toolName === 'analyst').length, 1)
+  assert.ok(projection.rows.some((row) => row.toolName === 'role_1'), '被拒绝的改名不得覆盖原草稿行')
+  controller.dispose()
+})
+
 // --- role-settings-ui-0.13.0 / T1：selection、跨角色草稿与逐行 modified（AC-01..06）---
 function assertRoleSelection(proj) {
   if (proj.selectedRow === null) assert.equal(proj.selectedToolName, null)
@@ -4897,13 +5132,12 @@ ok('role-settings-ui-0.13.0/T1-5: 删除非当前/中间/末项/唯一行时选�
   face.removeRole('three')
   assert.equal(face.hooks.rolegroupCard.getSnapshot().selectedToolName, 'two')
   face = new RolegroupCardController(makeFakeScope({
-    value: { roles: [customRoles[0]] }, base: SECTION_ALL(),
+    value: { enabled: true, roles: [customRoles[0]] }, base: SECTION_ALL(),
   }), IDLE_CTX()).inject()
   face.removeRole('one')
   const proj = face.hooks.rolegroupCard.getSnapshot()
-  assert.deepEqual(proj.rows, [])
-  assert.equal(proj.selectedRow, null)
-  assert.equal(proj.selectedToolName, null)
+  assert.deepEqual(proj.rows.map((row) => row.toolName), BUILTIN_ROLE_NAMES)
+  assert.equal(proj.selectedToolName, 'analyst')
 })
 
 ok('role-settings-ui-0.13.0/T1-6: controller 对内置 removeRole 直接 no-op（AC-04）', () => {
@@ -4919,30 +5153,31 @@ ok('role-settings-ui-0.13.0/T1-6: controller 对内置 removeRole 直接 no-op�
 })
 
 ok('role-settings-ui-0.13.0/T1-7: 外部删除当前名字与冲突草稿均修复 selection，discard 后再修复（AC-05）', () => {
-  const initial = { roles: [
+  const initial = { enabled: true, roles: [
+    ...SECTION_ALL().roles,
     { toolName: 'one', provider: 'p1', model: 'm1' },
     { toolName: 'two', provider: 'p2', model: 'm2' },
   ] }
   let scope = makeFakeScope({ value: initial, base: SECTION_ALL() })
   let face = new RolegroupCardController(scope, IDLE_CTX()).inject()
   face.selectRole('two')
-  scope.advanceExternal({ roles: [initial.roles[0]] })
+  scope.advanceExternal({ enabled: true, roles: initial.roles.filter((row) => row.toolName !== 'two') })
   let proj = face.hooks.rolegroupCard.getSnapshot()
-  assert.equal(proj.selectedToolName, 'one')
+  assert.equal(proj.selectedToolName, 'analyst')
   assertRoleSelection(proj)
 
   scope = makeFakeScope({ value: initial, base: SECTION_ALL() })
   face = new RolegroupCardController(scope, IDLE_CTX()).inject()
   face.selectRole('two')
   face.editRole('two', 'summary', 'conflicted draft')
-  scope.advanceExternal({ roles: [initial.roles[0]] })
+  scope.advanceExternal({ enabled: true, roles: initial.roles.filter((row) => row.toolName !== 'two') })
   proj = face.hooks.rolegroupCard.getSnapshot()
   assert.equal(proj.conflicted, true)
   assert.equal(proj.selectedToolName, 'two')
   assertRoleSelection(proj)
   face.discard()
   proj = face.hooks.rolegroupCard.getSnapshot()
-  assert.equal(proj.selectedToolName, 'one')
+  assert.equal(proj.selectedToolName, 'analyst')
   assertRoleSelection(proj)
 })
 
@@ -5701,8 +5936,9 @@ await okAsync('docs: MODELS 表 = 内置默认（单一事实源）+ 中英一�
       assert.equal(doc.md.includes(banned), false, `${file} 面向用户，不得出现内部实现细节「${banned}」`)
     }
   }
-  // AC-6：README 里的角色数/测试数必须跟着代码走；版本徽章与 release 0.17.0 一致。
+  // AC-6：README 里的角色数/测试数必须跟着代码走；版本徽章与 package.json 一致。
   const zhReadme = readFileSync(join(root, 'README.md'), 'utf8')
+  const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
   assert.ok(zhReadme.includes(`${BUILTIN_COUNT} 个在册角色`), `README 的 doctor 示例必须写 ${BUILTIN_COUNT} 个在册角色`)
   assert.ok(!/8 个(在册角色|「角色)/.test(zhReadme), 'README 不得残留「8 个角色」的旧数字')
   assert.ok(!zhReadme.includes('156 项'), 'README 不得残留 156 项测试的旧数字')
@@ -5713,10 +5949,11 @@ await okAsync('docs: MODELS 表 = 内置默认（单一事实源）+ 中英一�
     assert.ok(md.includes('alt="7 roles"'), `${file} 的 roles badge alt 必须是 7`)
     assert.equal(md.includes('badge/roles-8-0f766e'), false, `${file} 不得保留 8 人 badge`)
     assert.equal(md.includes('alt="8 roles"'), false, `${file} 不得保留 8 人 badge alt`)
-    assert.ok(md.includes('badge/version-0.17.0-4D6BFE'), `${file} 的版本徽章必须随 release 更新`)
+    const badge = `<img src="https://img.shields.io/badge/version-${pkg.version}-4D6BFE" alt="version ${pkg.version}">`
+    assert.ok(md.includes(badge), `${file} 的 badge URL 与 alt 必须逐字跟随 package.json version`)
   }
-  assert.ok(zhReadme.includes('本文描述 **0.17.0**'), '中文顶部版本必须随 release 更新')
-  assert.ok(enReadme.includes('This README describes **0.17.0**'), '英文顶部版本必须随 release 更新')
+  assert.ok(zhReadme.includes(`本文描述 **${pkg.version}**`), '中文顶部版本必须随 package.json 更新')
+  assert.ok(enReadme.includes(`This README describes **${pkg.version}**`), '英文顶部版本必须随 package.json 更新')
   assert.ok(zhReadme.includes('文档回填、报告、spec 维护也走 `coder`'), '中文 README 必须写清文档改道')
   assert.ok(zhReadme.includes('纯文档任务以简报为规格') && zhReadme.includes('目标文件、事实来源与风格要求'),
     '中文 README 必须写清纯文档简报合同')
@@ -5769,6 +6006,21 @@ await okAsync('docs: ADVANCED 双版链接、文件存在与公开面卫生', as
     const leaked = [...doc.matchAll(/\]\(((?:docs|plans|evals|\.handoff|\.dsh)\/[^)]*)\)/g)].map((m) => m[1])
     assert.deepEqual(leaked, [], `${advanced} 不得链接未公开目录：${leaked.join(', ')}`)
   }
+})
+
+await okAsync('docs: stats 写盘防抖双语文档与中文词典精确为 1 秒（0.18 审计）', async () => {
+  const root = fileURLToPath(new URL('..', import.meta.url))
+  const { zh, en } = await import(new URL('../src/client/locales.js', import.meta.url))
+  const store = readFileSync(join(root, 'lib/stats-store.js'), 'utf8')
+  const zhDoc = readFileSync(join(root, 'ADVANCED.md'), 'utf8')
+  const enDoc = readFileSync(join(root, 'ADVANCED.en.md'), 'utf8')
+  assert.ok(store.includes('options.debounceMs ?? 1000'))
+  assert.ok(zhDoc.includes('写盘有 1 秒防抖窗口'))
+  assert.ok(enDoc.includes('Disk writes have a one-second debounce window'))
+  assert.equal(zhDoc.includes('写盘有数秒防抖窗口'), false)
+  assert.equal(enDoc.includes('multi-second debounce window'), false)
+  assert.equal(zh.statsFooter, '自启用起累计 · 防抖 1 秒窗口 · 非审计级 · 本机 stats.json')
+  assert.equal(en.statsFooter, 'Accumulated locally · debounced writes · not audit-grade · stats.json')
 })
 
 await okAsync('docs: README.md 与 README.en.md 章节编号 parity（双语防漂移）', async () => {
@@ -6143,7 +6395,21 @@ await okAsync('client-card: 已接管 → 状态行与空态都切到接管语�
   assert.ok(zh.emptyTakeover.includes('内置表'), zh.emptyTakeover)
   assert.ok(/built-in table/i.test(en.emptyTakeover), en.emptyTakeover)
   // 只有「面板自定义」态点亮状态点；官方推荐/文件配置是跟随状态，不该显得像需要处理
-  assert.ok(/state\.mode === 'custom' \? ' dsh-rg-statusOn' : ''/.test(card), '状态点必须只在自定义覆盖态点亮')
+  assert.ok(card.includes("tone={state.mode === 'custom' ? 'on' : 'neutral'}"), '状态点必须只在自定义覆盖态使用 on tone')
+})
+
+ok('client-styles: StatusPill 的实际 on tone 精确使用 success-primary（0.18 审计）', () => {
+  const styles = readFileSync(fileURLToPath(new URL('../src/client/styles.js', import.meta.url)), 'utf8')
+  assert.ok(styles.includes('.dsh-rg-status-on .dsh-rg-statusDot{background:var(--dsw-alias-state-success-primary)}'))
+  assert.equal(styles.includes('.dsh-rg-statusOn .dsh-rg-statusDot'), false, 'CSS 不得继续锁定不存在的 tone 类')
+})
+
+ok('client-styles: qwen gap 选择器压过亮/暗 provider 品牌色（0.18 审计）', () => {
+  const styles = readFileSync(fileURLToPath(new URL('../src/client/styles.js', import.meta.url)), 'utf8')
+  const rule = '.dsh-rg-providerGroup .dsh-rg-providerDot.dsh-rg-groupGap{background:var(--dsw-alias-state-error-primary)}'
+  assert.ok(styles.includes(`  + '${rule}'`), '亮色的三类缺口选择器必须压过两类 qwen 品牌规则')
+  assert.ok(styles.includes(`  + 'body[data-ds-dark-theme] ${rule}'`), '暗色需带主题前缀以压过 body[data-ds-dark-theme] qwen 规则')
+  assert.ok(styles.includes('.dsh-rg-provider-qwen .dsh-rg-providerDot{background:#4d6bfe}'), '回归夹具必须确实包含 qwen 品牌规则')
 })
 
 ok('client-card: 内置卡片无删除，自定义删除只留在独立详情页（v0.17 AC-4）', () => {
@@ -6244,10 +6510,11 @@ let activeRenderHookRecord = null
 function beginRenderHooks(owner) {
   let record = renderHookRecords.get(owner)
   if (record === undefined) {
-    record = { values: [], cursor: 0 }
+    record = { values: [], cursor: 0, effects: [], effectCursor: 0, pendingEffects: [] }
     renderHookRecords.set(owner, record)
   }
   record.cursor = 0
+  record.effectCursor = 0
   activeRenderHookRecord = record
 }
 function renderUseState(initialValue) {
@@ -6259,6 +6526,39 @@ function renderUseState(initialValue) {
     record.values[index] = typeof next === 'function' ? next(record.values[index]) : next
   }
   return [record.values[index], setValue]
+}
+
+function renderUseEffect(setup, deps) {
+  const record = activeRenderHookRecord
+  assert.ok(record, 'useEffect 必须在 beginRenderHooks 后调用')
+  const index = record.effectCursor++
+  const previous = record.effects[index]
+  const changed = previous === undefined || deps === undefined || previous.deps === undefined
+    || deps.length !== previous.deps.length || deps.some((value, depIndex) => !Object.is(value, previous.deps[depIndex]))
+  const effect = previous ?? { cleanup: undefined }
+  effect.setup = setup
+  effect.deps = deps
+  record.effects[index] = effect
+  if (changed) record.pendingEffects.push(index)
+}
+
+function flushRenderEffects(owner) {
+  const record = renderHookRecords.get(owner)
+  if (!record) return
+  for (const index of record.pendingEffects.splice(0)) {
+    const effect = record.effects[index]
+    if (typeof effect.cleanup === 'function') effect.cleanup()
+    effect.cleanup = effect.setup()
+  }
+}
+
+function unmountRenderHooks(owner) {
+  const record = renderHookRecords.get(owner)
+  if (!record) return
+  for (const effect of record.effects) {
+    if (typeof effect.cleanup === 'function') effect.cleanup()
+  }
+  renderHookRecords.delete(owner)
 }
 
 await okAsync('client-bundle: 真实产物的头部渲染出「角色配置 v<版本> + GitHub 图标按钮」（v0.16 页头）', async () => {
@@ -6273,7 +6573,7 @@ await okAsync('client-bundle: 真实产物的头部渲染出「角色配置 v<�
   const stubRequire = (name) => name === 'react/jsx-runtime'
     ? { jsx, jsxs: jsx, Fragment: 'Fragment' }
     : name === 'react'
-      ? { default: { createElement: jsx }, createElement: jsx, useState: renderUseState }
+      ? { default: { createElement: jsx }, createElement: jsx, useEffect: renderUseEffect, useState: renderUseState }
       : { __stub: name }
   const client = captured.factory(stubRequire)
 
@@ -6402,7 +6702,7 @@ await okAsync('client-bundle: 真实产物的头部渲染出「角色配置 v<�
   })
   assert.ok(takeoverNodes.some((node) => collectTexts(node).join('').includes(zh.statusCustom)), '自定义态必须渲染自定义状态行')
   assert.ok(takeoverNodes.some((node) => textOf(node) === zh.emptyTakeover), '接管态空表必须渲染接管空态')
-  const customStatus = takeoverNodes.find((node) => node.props?.className?.includes('dsh-rg-statusOn'))
+  const customStatus = takeoverNodes.find((node) => node.props?.className?.includes('dsh-rg-status-on'))
   assert.ok(customStatus, '接管态状态胶囊必须保留自定义态类名')
   // v0.16 的「恢复官方推荐」按钮也包含「官方推荐」四字；状态断言必须锁定胶囊本身，
   // 不能用全页 substring 把合法的恢复按钮误判成残留状态。
@@ -6420,7 +6720,7 @@ const renderJsx = (type, props) => ({ type, props: props ?? {} })
 const renderClient = renderCapture.factory((name) => name === 'react/jsx-runtime'
   ? { jsx: renderJsx, jsxs: renderJsx, Fragment: 'Fragment' }
   : name === 'react'
-    ? { default: { createElement: renderJsx }, createElement: renderJsx, useState: renderUseState }
+    ? { default: { createElement: renderJsx }, createElement: renderJsx, useEffect: renderUseEffect, useState: renderUseState }
     : { __stub: name })
 const renderSection = SECTION_ALL()
 const renderScope = {
@@ -6536,6 +6836,7 @@ function renderWiredCard(controller, dict = renderZh) {
     removeRole: face.removeRole, save: face.save, discard: face.discard,
     restoreOfficial: face.restoreOfficial, retryCatalog: face.retryCatalog,
     fillUnavailableRoutes: face.fillUnavailableRoutes,
+    setStatsActive: face.setStatsActive, refreshStats: face.refreshStats,
   })
   const nodes = []
   const walk = (node) => {
@@ -6942,6 +7243,41 @@ ok('role-settings-ui-0.13.0/T4-6: saving/success/validation/write/conflict 保�
   }
 })
 
+ok('client-bundle: 冲突非 dirty 可放弃，writable=false 也可本地退出（0.18 审计）', () => {
+  const initial = { enabled: true, roles: [] }
+  const scope = makeFakeScope({ value: initial, base: initial, user: undefined })
+  const controller = new RolegroupCardController(scope, IDLE_CTX())
+  const face = controller.inject()
+  const originalCoder = controller.effectiveRows().find((row) => row.toolName === 'coder')
+  face.editRole('coder', 'summary', 'draft before conflict')
+  scope.advanceExternal({ enabled: true, roles: [{ ...originalCoder, summary: 'external landed' }] })
+  face.editRole('coder', 'summary', 'external landed')
+  let projection = face.hooks.rolegroupCard.getSnapshot()
+  assert.equal(projection.conflicted, true)
+  assert.equal(projection.dirty, false)
+  assert.equal(projection.hasDrafts, true)
+
+  let rendered = renderWiredCard(controller)
+  let discard = rendered.nodes.find((node) => node.type === 'button' && renderedTextOf(node) === renderZh.discard)
+  let save = rendered.nodes.find((node) => node.type === 'button' && node.props.className === 'dsh-rg-save')
+  assert.ok(discard && save, '冲突非 dirty 也必须渲染两个动作')
+  assert.equal(discard.props.disabled, false)
+  assert.equal(save.props.disabled, true)
+
+  scope.setWritable(false, false)
+  rendered = renderWiredCard(controller)
+  discard = rendered.nodes.find((node) => node.type === 'button' && renderedTextOf(node) === renderZh.discard)
+  save = rendered.nodes.find((node) => node.type === 'button' && node.props.className === 'dsh-rg-save')
+  assert.equal(discard.props.disabled, false, '本地放弃不受 writable 限制')
+  assert.equal(save.props.disabled, true)
+  discard.props.onClick()
+  projection = controller.projection()
+  assert.equal(projection.conflicted, false)
+  assert.equal(projection.hasDrafts, false)
+  assert.equal(renderWiredCard(controller).nodes.some((node) => node.props?.['data-savebar']), false)
+  controller.dispose()
+})
+
 ok('v0.17/T4-7: 进入 custom_fields 详情，label/help/error id 与 invalid aria 全关联', () => {
   const projection = makeRenderProjection()
   const custom = { toolName: 'custom_fields', provider: '', model: '', summary: '', persona: '', reasoningEffort: 'bogus', isCustom: true, modified: true, invalidFields: ['toolName', 'provider', 'model', 'reasoningEffort'], fallbackModels: [] }
@@ -7324,11 +7660,65 @@ await okAsync('client-index 门控时序：未 serve 不注册、serve 后 slots
   assert.ok(idxSrc.includes("name: 'settings.section.icon'"), 'icon 须注册进 settings.section.icon 槽位')
   assert.ok(idxSrc.includes("ctx.slots.inject('settings.section.icon'"), 'icon 必须等槽位声明后再注册（直接 register 会 throw）')
   assert.ok(/id:\s*'rolegroup'/.test(idxSrc), "icon 的 registration id 必须等于目标 section 的 id")
-  // ⑤ ctx.effect 恰 4 次（词典 + 导航图标 + 独立 stats Remote + whileServed 门控），标签可辨
-  assert.equal(calls.effect.length, 4, 'ctx.effect 须被调用恰好 4 次（词典 + 导航图标 + stats Remote + whileServed 门控）')
+  // ⑤ ctx.effect 恰 5 次（词典 + 导航图标 + controller + 独立 stats Remote + whileServed 门控），标签可辨
+  assert.equal(calls.effect.length, 5, 'ctx.effect 须被调用恰好 5 次（词典 + 导航图标 + controller + stats Remote + whileServed 门控）')
   assert.ok(calls.localeRegister.length >= 1, '词典必须注册')
   await flushMicrotasks() // 等 icon effect 的失败分支落定再撤桩
   globalThis.__dshRgStubImport = prevLoader
+})
+
+await okAsync('client-index: 同 scope 两轮 apply/cleanup 后 listener=0，dispose 后 stats reader 不触发（0.18 审计）', async () => {
+  const srcMod = await import(new URL('../src/client/index.js', import.meta.url))
+  const value = { enabled: false, roles: [] }
+  const scope = makeFakeScope({ value, base: value, user: undefined })
+  const originalSetChannel = RolegroupCardController.prototype.setStatsChannel
+  const previousStub = globalThis.__dshRgStubImport
+  let capturedController
+  let reads = 0
+  const controllers = []
+  RolegroupCardController.prototype.setStatsChannel = function (reader) {
+    capturedController = this
+    return originalSetChannel.call(this, reader)
+  }
+  globalThis.__dshRgStubImport = () => Promise.reject(new Error('node: no react'))
+  try {
+    for (let round = 0; round < 2; round += 1) {
+      capturedController = undefined
+      const cleanups = []
+      const labels = []
+      const fakeCtx = {
+        locale: { bind: () => () => '', register: () => () => {} },
+        effect: (fn, label) => { labels.push(label); const cleanup = fn(); cleanups.push(cleanup); return cleanup },
+        configForms: { get: () => scope, whileServed: () => () => {} },
+        slots: { inject: () => () => {}, register: () => () => {} },
+        remote: { $mount: async () => () => {}, models: { catalog: async () => ({ ok: true, value: { groups: [], failures: [] } }) } },
+        get: (name) => name === 'remote.rolegroupStats' ? {
+          read: async () => { reads += 1; return { ok: true, value: { version: 1, statsEpoch: `round-${round}`, roles: [], effectiveRoutes: [] } } },
+        } : undefined,
+      }
+      srcMod.apply(fakeCtx)
+      await flushMicrotasks()
+      assert.equal(scope.listenerCount(), 1, `第 ${round + 1} 轮 apply 只能有一个 scope listener`)
+      assert.equal(labels.length, 5)
+      assert.ok(labels.includes('dsh-rolegroup: card controller'))
+      assert.ok(capturedController, 'stats mount 后应捕获本轮 controller')
+      controllers.push(capturedController)
+      capturedController.setStatsActive(true)
+      await flushMicrotasks()
+      assert.equal(reads, round + 1, '本轮进入 stats 必须读一次')
+      for (const cleanup of cleanups) await cleanup?.()
+      assert.equal(scope.listenerCount(), 0, `第 ${round + 1} 轮 cleanup 必须退订 scope`)
+      const before = reads
+      scope.advanceExternal(scope.getSnapshot().value)
+      capturedController.setStatsActive(true)
+      await capturedController.refreshStats()
+      assert.equal(reads, before, 'dispose 后 revision/动作不得再触发 stats reader')
+    }
+    assert.notEqual(controllers[0], controllers[1], '第二轮必须是新 controller，旧实例已回收')
+  } finally {
+    RolegroupCardController.prototype.setStatsChannel = originalSetChannel
+    globalThis.__dshRgStubImport = previousStub
+  }
 })
 
 await okAsync('client-index: 卡片注册必须带 label（否则 Plugins 页列表行无标题）', async () => {
@@ -8208,6 +8598,7 @@ await okAsync('stats T2/AC-26：typert/protocol/register 失败降级与重复�
     constructor(ctx, serviceKey) {
       this.name = serviceKey
       this.typertRemote = { serviceKey, namespace: serviceKey }
+      ctx.provide?.(serviceKey, this)
     }
   }
   const makeCtx = ({ typert = true, protocol = true, registerThrow = false } = {}) => {
@@ -8215,6 +8606,7 @@ await okAsync('stats T2/AC-26：typert/protocol/register 失败降级与重复�
     const active = new Map()
     const contributions = []
     const cleanups = []
+    const provided = new Map()
     const registry = {
       register: (contribution) => {
         contributions.push(contribution)
@@ -8231,6 +8623,7 @@ await okAsync('stats T2/AC-26：typert/protocol/register 失败降级与重复�
     const ctx = {
       logger: { warn: (message) => warnings.push(message) },
       get: (name) => {
+        if (provided.has(name)) return provided.get(name)
         if (name === 'typert') return typert ? registry : undefined
         if (name === 'loader') return {
           import: async (specifier) => (protocol && specifier === '@deepseek-ai/dsh-typert-protocol'
@@ -8241,6 +8634,37 @@ await okAsync('stats T2/AC-26：typert/protocol/register 失败降级与重复�
         return undefined
       },
       effect: (fn) => { const cleanup = fn(); cleanups.push(cleanup); return cleanup },
+      provide: (name, value) => {
+        provided.set(name, value)
+        return () => { if (provided.get(name) === value) provided.delete(name) }
+      },
+    }
+    ctx.plugin = (plugin) => {
+      const fiberCleanups = []
+      let cleanupTask
+      const dispose = () => {
+        cleanupTask ??= (async () => {
+          for (const cleanup of fiberCleanups.splice(0).reverse()) await cleanup?.()
+        })()
+        return cleanupTask
+      }
+      const childCtx = Object.create(ctx)
+      childCtx.provide = (name, value) => {
+        const cleanup = ctx.provide(name, value)
+        fiberCleanups.push(cleanup)
+        return cleanup
+      }
+      const started = Promise.resolve().then(() => plugin.apply(childCtx)).then((cleanup) => {
+        fiberCleanups.push(cleanup)
+      }).catch(async (error) => {
+        await dispose()
+        throw error
+      })
+      const fiber = {
+        dispose,
+        then: (onFulfilled, onRejected) => started.then(() => undefined).then(onFulfilled, onRejected),
+      }
+      return fiber
     }
     return { ctx, warnings, active, contributions, cleanups }
   }
@@ -8255,13 +8679,17 @@ await okAsync('stats T2/AC-26：typert/protocol/register 失败降级与重复�
   assert.equal(await statsRemote.installStatsRemote(thrown.ctx, () => STATS_READ_PAYLOAD), undefined)
   assert.ok(thrown.warnings.some((message) => message.includes('register exploded')))
   assert.equal(thrown.active.size, 0)
+  assert.equal(thrown.ctx.get(STATS_SERVICE_KEY), undefined, 'register 失败必须回收已 provide 的 service')
 
   const normal = makeCtx()
   const first = await statsRemote.installStatsRemote(normal.ctx, () => STATS_READ_PAYLOAD)
   assert.equal(typeof first, 'function')
   assert.deepEqual([...normal.active.keys()], ['dsh-rolegroup#rolegroupStats/read'])
-  await first()
+  const cleanupTask = first()
+  assert.equal(first(), cleanupTask, '并发 cleanup 必须共享同一任务')
+  await cleanupTask
   assert.equal(normal.active.size, 0)
+  assert.equal(normal.ctx.get(STATS_SERVICE_KEY), undefined)
   const second = await statsRemote.installStatsRemote(normal.ctx, () => STATS_READ_PAYLOAD)
   assert.equal(typeof second, 'function')
   assert.equal(normal.active.size, 1, '卸载后重装不得冲突')
@@ -8299,6 +8727,92 @@ await okAsync('stats T2/AC-26：typert/protocol/register 失败降级与重复�
   } finally {
     if (prevHome === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = prevHome
+  }
+})
+
+await okAsync('stats T2/真实 Cordis：构造失败、父卸载与外部 endpoint 所有权（0.18 审计）', async () => {
+  const { findDeploymentNodeModules } = await import('../scripts/link-deployment-deps.mjs')
+  const deploy = findDeploymentNodeModules()
+  if (deploy === undefined) return // 无部署树时由上一项所有权 fake 覆盖基础路径
+  const importDeployment = (specifier) => import(pathToFileURL(join(deploy, specifier, 'lib', 'index.js')).href)
+  const { Context } = await importDeployment('cordis')
+  const { TypertRegistry } = await importDeployment('dsh-typert-registry')
+  const { TypertRemoteService } = await importDeployment('dsh-typert-protocol')
+  const contexts = []
+  const makeRealContext = async (Base = TypertRemoteService) => {
+    const ctx = new Context()
+    contexts.push(ctx)
+    const warnings = []
+    ctx.logger.warn = (message) => warnings.push(String(message))
+    ctx.logger.error = () => {}
+    const registry = new TypertRegistry(ctx)
+    ctx.provide('loader', {
+      import: async (specifier) => specifier === '@deepseek-ai/dsh-typert-protocol'
+        ? { TypertRemoteService: Base } : undefined,
+      entries: () => [],
+    })
+    return { ctx, registry, warnings }
+  }
+  try {
+    class ConstructorFailure extends TypertRemoteService {
+      constructor(ctx, serviceKey) {
+        super(ctx, serviceKey)
+        throw new Error('constructor exploded')
+      }
+    }
+    const failed = await makeRealContext(ConstructorFailure)
+    assert.equal(await statsRemote.installStatsRemote(failed.ctx, () => STATS_READ_PAYLOAD), undefined)
+    assert.equal(failed.ctx.get(STATS_SERVICE_KEY), undefined, '构造抛错后自有 service 必须 absent')
+    assert.equal(failed.registry.local.get(STATS_REMOTE_ENDPOINT), undefined)
+    assert.ok(failed.warnings.some((message) => message.includes('constructor exploded')))
+
+    const normal = await makeRealContext()
+    const first = await statsRemote.installStatsRemote(normal.ctx, () => STATS_READ_PAYLOAD)
+    assert.equal(typeof first, 'function')
+    assert.deepEqual(normal.ctx.get(STATS_SERVICE_KEY).read(), STATS_READ_PAYLOAD)
+    assert.equal(normal.registry.local.get(STATS_REMOTE_ENDPOINT)?.id, STATS_REMOTE_ENDPOINT_ID)
+    const cleanupTask = first()
+    assert.equal(first(), cleanupTask)
+    await Promise.all([cleanupTask, first()])
+    assert.equal(normal.ctx.get(STATS_SERVICE_KEY), undefined)
+    assert.equal(normal.registry.local.get(STATS_REMOTE_ENDPOINT), undefined)
+
+    const second = await statsRemote.installStatsRemote(normal.ctx, () => STATS_READ_PAYLOAD)
+    assert.equal(typeof second, 'function', '同 ctx 清理后必须可重装')
+    assert.ok(normal.registry.local.get(STATS_REMOTE_ENDPOINT))
+    await second()
+    assert.equal(normal.ctx.get(STATS_SERVICE_KEY), undefined)
+    assert.equal(normal.registry.local.get(STATS_REMOTE_ENDPOINT), undefined)
+
+    let parentCleanup
+    const parent = normal.ctx.plugin({
+      name: 'dsh-rolegroup: stats lifecycle probe',
+      apply: async (parentCtx) => { parentCleanup = await statsRemote.installStatsRemote(parentCtx, () => STATS_READ_PAYLOAD) },
+    })
+    await parent
+    assert.equal(typeof parentCleanup, 'function')
+    assert.ok(normal.ctx.get(STATS_SERVICE_KEY))
+    assert.ok(normal.registry.local.get(STATS_REMOTE_ENDPOINT))
+    await parent.dispose()
+    assert.equal(normal.ctx.get(STATS_SERVICE_KEY), undefined, '父 fiber 卸载必须回收子 service')
+    assert.equal(normal.registry.local.get(STATS_REMOTE_ENDPOINT), undefined, '父 fiber 卸载必须回收 endpoint')
+    await parentCleanup()
+
+    const external = await makeRealContext()
+    const externalFiber = external.ctx.plugin({
+      name: 'external stats endpoint owner',
+      apply: (externalCtx) => externalCtx.get('typert').register(createStatsHostContribution()),
+    })
+    await externalFiber
+    const externalDescriptor = external.registry.local.get(STATS_REMOTE_ENDPOINT)
+    assert.ok(externalDescriptor)
+    assert.equal(await statsRemote.installStatsRemote(external.ctx, () => STATS_READ_PAYLOAD), undefined)
+    assert.equal(external.ctx.get(STATS_SERVICE_KEY), undefined, '重复 endpoint 注册失败后不得残留自有 service')
+    assert.equal(external.registry.local.get(STATS_REMOTE_ENDPOINT), externalDescriptor, '不得误删外部 endpoint')
+    await externalFiber.dispose()
+    assert.equal(external.registry.local.get(STATS_REMOTE_ENDPOINT), undefined)
+  } finally {
+    for (const ctx of contexts.reverse()) await ctx.fiber.dispose()
   }
 })
 
@@ -8603,6 +9117,47 @@ await okAsync('stats T3a/AC-34：进入/revision/手动各拉一次，迟到与�
   pending[3]({ ok: true, value: { ...makeStatsViewFixture().statsPayload, statsEpoch: 'epoch-after-leave' } })
   await flushMicrotasks()
   assert.equal(controller.statsEpoch, 'epoch-new', '离开后结算不得 publish')
+  controller.dispose()
+})
+
+await okAsync('client-bundle: stats mount/重渲染/unmount/remount 完整生命周期（0.18 审计）', async () => {
+  const value = { enabled: false, roles: [] }
+  const scope = makeFakeScope({ value, base: value, user: undefined })
+  const controller = new RolegroupCardController(scope, IDLE_CTX())
+  const pending = []
+  const activeCalls = []
+  const setStatsActive = controller.setStatsActive.bind(controller)
+  controller.setStatsActive = (active) => { activeCalls.push(active); return setStatsActive(active) }
+  controller.setStatsChannel(() => new Promise((resolve) => { pending.push(resolve) }))
+
+  let rendered = renderWiredCard(controller)
+  flushRenderEffects(controller)
+  assert.deepEqual(activeCalls, [false], 'mount 必须复位 statsActive')
+  assert.equal(pending.length, 0)
+  rendered.nodes.find((node) => node.props.id === 'dsh-rg-tab-stats').props.onClick()
+  assert.deepEqual(activeCalls, [false, true])
+  assert.equal(pending.length, 1, '进入 stats 必须 read+1')
+
+  rendered = renderWiredCard(controller)
+  flushRenderEffects(controller)
+  assert.deepEqual(activeCalls, [false, true], '普通重渲染不得重复 mount effect')
+  assert.equal(pending.length, 1)
+  unmountRenderHooks(controller)
+  assert.deepEqual(activeCalls, [false, true, false], 'unmount cleanup 必须退出 stats')
+  scope.advanceExternal(scope.getSnapshot().value)
+  await controller.refreshStats()
+  assert.equal(pending.length, 1, 'unmount 后 revision/手动刷新不得再读')
+  pending[0]({ ok: true, value: { ...makeStatsViewFixture().statsPayload, statsEpoch: 'late-after-unmount' } })
+  await flushMicrotasks()
+  assert.equal(controller.statsEpoch, null, 'unmount 后迟到响应不得更新状态')
+
+  rendered = renderWiredCard(controller)
+  flushRenderEffects(controller)
+  assert.deepEqual(activeCalls, [false, true, false, false], 'remount 要重新执行 mount 复位')
+  rendered.nodes.find((node) => node.props.id === 'dsh-rg-tab-stats').props.onClick()
+  assert.equal(pending.length, 2, 'remount 后再进 stats 必须 read+1')
+  assert.deepEqual(activeCalls, [false, true, false, false, true])
+  unmountRenderHooks(controller)
   controller.dispose()
 })
 

@@ -81,6 +81,7 @@ function main() {
   }
 
   let created = 0
+  let failed = 0
   for (const dep of REQUIRED_DEPLOY_DEPS) {
     const source = join(deploy, dep)
     if (!existsSync(join(source, 'package.json'))) {
@@ -96,9 +97,12 @@ function main() {
         if (!existing.isSymbolicLink()) {
           warn(`${target} 已存在且不是软链（可能是真实安装的副本），不覆盖。`)
           warn('若两份 schemastery 版本不一致，settings 表单可能行为异常；需要时请手工删除该目录后重跑。')
+          failed += 1
           continue
         }
-        if (realpathSync(target) === realpathSync(source)) continue
+        let existingRealpath
+        try { existingRealpath = realpathSync(target) } catch { /* 悬空软链也允许改指 */ }
+        if (existingRealpath === realpathSync(source)) continue
         // 指向了别的部署树（dsh 升级过）：改指到当前部署树。
         rmSync(target)
       }
@@ -106,18 +110,31 @@ function main() {
       created += 1
       console.log(`[link:deps] ${dep}@${versionOf(source)} → ${source}`)
     } catch (error) {
+      failed += 1
       warn(`链接 ${dep} 失败：${error?.message ?? error}`)
     }
   }
-  console.log(created === 0
-    ? `[link:deps] 无需改动（部署树 ${deploy}）`
-    : `[link:deps] 已更新 ${created} 个链接（部署树 ${deploy}）`)
+  console.log(failed > 0
+    ? `[link:deps] 已更新 ${created} 个链接，${failed} 个失败（部署树 ${deploy}）`
+    : created === 0
+      ? `[link:deps] 无需改动（部署树 ${deploy}）`
+      : `[link:deps] 已更新 ${created} 个链接（部署树 ${deploy}）`)
 }
 
-main()
+function isDirectExecution() {
+  if (!process.argv[1]) return false
+  const modulePath = fileURLToPath(import.meta.url)
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(modulePath)
+  } catch {
+    return resolve(process.argv[1]) === modulePath
+  }
+}
 
-// 供测试断言用；`node scripts/link-deployment-deps.mjs` 直接跑时无副作用。
-export { findDeploymentNodeModules, REQUIRED_DEPLOY_DEPS }
+if (isDirectExecution()) main()
+
+// 供测试断言用；import 无副作用，只有直接执行才运行 main()。
+export { findDeploymentNodeModules, isDirectExecution, REQUIRED_DEPLOY_DEPS }
 
 // 读回一个已建链接的目标，便于排障（`node -e` 引用时用得上）。
 export function linkedTarget(dep) {

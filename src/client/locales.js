@@ -132,7 +132,7 @@ export const zh = {
   statsPrimary: '主路由',
   statsFallback: '备用降级',
   statsUnknownRoute: 'unknown',
-  statsFooter: '自启用起累计 · 防抖数秒窗口 · 非审计级 · 本机 stats.json',
+  statsFooter: '自启用起累计 · 防抖 1 秒窗口 · 非审计级 · 本机 stats.json',
   statsRefresh: '刷新',
   statsRefreshing: '刷新中…',
   statsRefreshAria: '重新读取角色调用统计',

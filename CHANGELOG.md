@@ -10,13 +10,29 @@
 - 删除 `/rolegroup init` 与 `lib/init.js` 的只读 JSONC 导出器。`rolegroup.jsonc` 自 0.11 起已不被装配读取，继续提供快照容易让人误以为它可以回灌；`init` 及 `--write` 等旧调用现在与其它未知子命令一样返回错误，帮助、description 和 hint 只列 `doctor / stats / work`。
 - 没有 export 替代。内置表继续提供零配置默认角色；主路由不可用时仍由启动期备用链解析，`doctor` 显示实际路由；设置 → 角色配置继续展示整张生效表并保存面板覆盖。需要机器可读 JSONC 留档或比对时，本版本不再提供生成入口。
 
+### Fixed
+
+- Host 同值判断把遗留 `readonly` 是否存在纳入比较，`true` / `null` 的单独变化不再被吞掉迁移提示；相同角色表从内置切到 settings 时也会更新 `configSource`，composing 尾随使用同一套「同表且同来源」判断。
+- `doctor` 读取快照时保留 `normalizeReport` 已发现的缺字段、非对象条目异常，再追加文件级提示；这些提示经文本渲染可见，不额外增加 unhealthy 计数。
+- `link:deps` 可安全改指悬空或异目标软链，真实目录仍不覆盖；失败计入汇总且不再误报「无需改动」。模块只在直接执行时运行 `main()`，import 不改链接、不打印汇总。
+- 设置面板未接管时忽略残留 roles；冲突但非 dirty 的草稿可以放弃，且本地放弃不受 writable 限制。修正状态点 tone、provider 缺口颜色、统计 tab 的 mount/unmount 复位，并在 client scope 回收时 dispose controller，避免监听器与迟到统计读取残留。
+- 统计 Remote 在独立子 fiber 中创建 service 并注册 endpoint，等待激活结果；清理幂等回收同一 fiber。构造或注册失败、同 context 重装与父 fiber 卸载均不遗留自有 service/endpoint，也不删除预先存在的外部 endpoint。
+
+### Changed
+
+- 中英品牌 banner 更新为 analyst / planner / coder / reviewer / scout / vision / fallback 七角色版本，不含 scribe；两张均为 1600×520 WebP。
+- README 中英版本号、badge URL 与 alt 统一到 0.18.0，测试改为读取 `package.json` 的版本，避免下次发布漂移。
+- 统计写盘防抖文案按实际 `1000ms` 改为「1 秒 / one-second」；中文设置页词典同步，英文词典维持不带时长的原表述。
+
 ### 验证
 
-- `npm test` 288 passed（0.17.0 基线为 291：删除 4 个 init 用例，新增 1 个删除契约用例）。parser、USAGE、description、hint、llm/合并表零调用、快照标题/正文与当前文档共 9 次定点破坏均以 exit 1 验红；恢复后 `npm test` exit 0。
-- `npm run build:client` 已重建 `lib/client.js`；产物 diff 只有 `PLUGIN_VERSION` 的注入值从 `0.17.0` 改为 `0.18.0`。
-- UNVERIFIED：真实宿主命令面板与浏览器实机；本次执行的是离线 smoke 与构建产物 diff 检查。
+- `npm test` 303 passed（本轮审计施工前为 288）。新增/反转回归做了 24 个单点破坏，均以 exit 1 验红；恢复实现后 `npm test` exit 0。Stats Remote 另用本机 Cordis 4.2.0、TypertRemoteService 与 TypertRegistry 跑真实所有权回归。
+- `npm run build:client` 已重建 `lib/client.js`，产物包含本轮 client 行为、样式与词典变更，不再只是版本号变化；`git diff --check` 通过。
+- UNVERIFIED：真实宿主命令面板与浏览器实机；本次执行的是离线 smoke、真实 Cordis 回归与构建检查。旧面板截图未改，仍需实机重拍。
 
 `/rolegroup init` and its JSONC exporter are removed with no export replacement. Built-in defaults still cover zero-configuration use, startup fallback resolution and `doctor` still expose actual fallback routes, and the settings panel still shows and edits the effective table; `stats`, `work`, and `/rg` are unchanged.
+
+The audit fixes legacy-`readonly` warnings and config-source-only updates, preserves normalization anomalies in `doctor`, and makes `link:deps` safe for dangling links and side-effect-free on import. The settings panel now ignores inactive leftover roles, allows local discard of non-dirty conflicts, clears statistics state on unmount, and disposes its controller with the client scope. Statistics Remote owns its service and endpoint through an awaited child fiber with idempotent cleanup. Both banners show the seven current roles, README version badges follow `package.json`, and the documented write debounce is one second. 303 tests pass; 24 targeted mutations were confirmed red and restored. Live Host/browser checks and fresh panel screenshots remain UNVERIFIED.
 
 ---
 

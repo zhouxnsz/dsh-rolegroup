@@ -78,7 +78,7 @@ local 附件后端的可配置默认值是：每消息 20 张图片、单张 50 
 
 进入统计 tab 时读取一次，配置保存后重拉，也可点「刷新」。通道不可用、无权限和读取失败分别有提示；这些状态不影响配置 tab 的编辑和保存。角色从当前配置移除后，历史记录保留并灰显「已移除」。
 
-统计自本特性启用时开始，起点为 `statsEpoch`。写盘有数秒防抖窗口；这是本机累计、非审计级计数。多个进程共用同一 `DSH_HOME` 同时运行时可能少计，这是已接受限制。文件位于 `~/.dsh/plugins/dsh-rolegroup/stats.json`，只保存角色名、计数、路由和时间戳，不保存任务文本或工具参数；损坏快照会从零开始累计。
+统计自本特性启用时开始，起点为 `statsEpoch`。写盘有 1 秒防抖窗口；这是本机累计、非审计级计数。多个进程共用同一 `DSH_HOME` 同时运行时可能少计，这是已接受限制。文件位于 `~/.dsh/plugins/dsh-rolegroup/stats.json`，只保存角色名、计数、路由和时间戳，不保存任务文本或工具参数；损坏快照会从零开始累计。
 
 设置页通过 Typert Remote 端点 `rolegroupStats/read` 读取：零参数、`src-json`、owner-only，不是 HTTP 路由。liveshare viewer 的固定动作清单不含该端点，按上游策略推导会自动拒绝；viewer 实机验证为 UNVERIFIED。主机过旧而没有 typert 面时，统计退化为 `/rolegroup stats` 命令，角色功能不受影响。
 

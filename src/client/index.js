@@ -102,6 +102,7 @@ export function apply(ctx) {
   }, 'dsh-rolegroup: settings nav icon')
   // scope 面与旧 settings 作用域同形（getSnapshot/subscribe/mutate/unset），controller 逻辑零改动。
   const controller = new RolegroupCardController(ctx.configForms.get(ROLEGROUP_CLIENT_NS), ctx)
+  ctx.effect(() => () => { controller.dispose() }, 'dsh-rolegroup: card controller')
   // 独立 effect：mount/read 失败不得回收 settings.section 或配置保存。
   ctx.effect(() => installStatsClient(ctx, controller), 'dsh-rolegroup: stats remote')
   // 注册为**设置页的一个 section**（`settings.section`；官方 models / agent-presets、第三方皮肤中心 / PET 同款），

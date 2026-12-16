@@ -195,7 +195,7 @@ export class RolegroupCardController {
 
   /**
    * 当前生效行（未被草稿覆盖时的基准）。
-   * 面板已接管（或面板层已存了行）时用 settings 层的 roles；否则用内置表
+   * 面板已接管时用 settings 层的 roles；否则恒用内置表
    * （客户端已打包 DEFAULT_ROLES，不请求宿主）。
    */
   effectiveRows() {
@@ -204,8 +204,7 @@ export class RolegroupCardController {
     // 接管态：面板必须显示**整张生效表**——未出现在覆盖表里的内置角色补成普通行（携带内置路由与
     // 备用链）。否则新增内置角色对老用户彻底隐身（v0.8 vision 的真实反馈）。
     if (snapshot.value?.enabled === true) return fillBuiltinRows(panelRows)
-    if (panelRows.length > 0) return panelRows
-    // 未接管 = 没有任何覆盖 → 生效表就是内置表（客户端已打包 DEFAULT_ROLES，不用请求宿主）
+    // 未接管时 host 忽略 roles；客户端也必须忽略残留行，与生效表一致。
     return fillBuiltinRows([])
   }
 

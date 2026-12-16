@@ -2,7 +2,7 @@
 // Drafts and selection belong to the controller; only local navigation lives here.
 // Every user-visible string goes through props.t with keys from locales.js.
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { PLUGIN_REPO_URL, PLUGIN_VERSION } from './meta.js'
 import { CARD_CSS } from './styles.js'
 import { distinctModels, fallbackCount, providerGroups, routeText } from './bindings.js'
@@ -56,6 +56,10 @@ export function RolegroupCard(props) {
   const [tab, setTab] = useState('config')
   const [detailName, setDetailName] = useState(null)
   const [pendingAdd, setPendingAdd] = useState(false)
+  useEffect(() => {
+    props.setStatsActive?.(false)
+    return () => props.setStatsActive?.(false)
+  }, [])
 
   if (props.view === 'summary') return t('description')
 
@@ -485,7 +489,7 @@ export function RolegroupCard(props) {
                   <p className="dsh-rg-summaryText">
                     {`${rows.length} ${t('roleCount')} · ${providerCount} ${t('providerCount')} · ${distinctModels(rows)} ${t('modelCount')}`}
                   </p>
-                  <StatusPill className={`dsh-rg-status${state.mode === 'custom' ? ' dsh-rg-statusOn' : ''}`}>
+                  <StatusPill tone={state.mode === 'custom' ? 'on' : 'neutral'}>
                     {state.mode === 'custom'
                       ? `${t('statusCustom')} · ${state.overrides ?? 0} ${t('overridesCount')}`
                       : t('statusOfficial')}
@@ -551,9 +555,9 @@ export function RolegroupCard(props) {
               role={feedbackIsAlert ? 'alert' : 'status'}
               aria-live={feedbackIsAlert ? 'assertive' : 'polite'}
             >{feedbackCopy}</p>
-            {state.dirty || state.saving ? (
+            {state.dirty || state.saving || state.conflicted ? (
               <div className="dsh-rg-actions">
-                <button type="button" disabled={disabled || !state.dirty} onClick={props.discard}>{t('discard')}</button>
+                <button type="button" disabled={state.saving || !state.hasDrafts} onClick={props.discard}>{t('discard')}</button>
                 <button type="button" className="dsh-rg-save" disabled={disabled || !state.dirty} onClick={props.save}>{t('save')}</button>
               </div>
             ) : null}
