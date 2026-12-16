@@ -3,6 +3,23 @@
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 版本纪律见 `AGENTS.md`「提交与发布」。
 
+## [0.18.0] — 2026-12-16
+
+### Breaking
+
+- 删除 `/rolegroup init` 与 `lib/init.js` 的只读 JSONC 导出器。`rolegroup.jsonc` 自 0.11 起已不被装配读取，继续提供快照容易让人误以为它可以回灌；`init` 及 `--write` 等旧调用现在与其它未知子命令一样返回错误，帮助、description 和 hint 只列 `doctor / stats / work`。
+- 没有 export 替代。内置表继续提供零配置默认角色；主路由不可用时仍由启动期备用链解析，`doctor` 显示实际路由；设置 → 角色配置继续展示整张生效表并保存面板覆盖。需要机器可读 JSONC 留档或比对时，本版本不再提供生成入口。
+
+### 验证
+
+- `npm test` 288 passed（0.17.0 基线为 291：删除 4 个 init 用例，新增 1 个删除契约用例）。parser、USAGE、description、hint、llm/合并表零调用、快照标题/正文与当前文档共 9 次定点破坏均以 exit 1 验红；恢复后 `npm test` exit 0。
+- `npm run build:client` 已重建 `lib/client.js`；产物 diff 只有 `PLUGIN_VERSION` 的注入值从 `0.17.0` 改为 `0.18.0`。
+- UNVERIFIED：真实宿主命令面板与浏览器实机；本次执行的是离线 smoke 与构建产物 diff 检查。
+
+`/rolegroup init` and its JSONC exporter are removed with no export replacement. Built-in defaults still cover zero-configuration use, startup fallback resolution and `doctor` still expose actual fallback routes, and the settings panel still shows and edits the effective table; `stats`, `work`, and `/rg` are unchanged.
+
+---
+
 ## [0.17.0] — 2026-12-15
 
 ### Breaking
