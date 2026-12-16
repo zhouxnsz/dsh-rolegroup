@@ -140,14 +140,13 @@ Statistics are stored locally in `~/.dsh/plugins/dsh-rolegroup/stats.json`, with
 | Command | What it does |
 |---|---|
 | `/rolegroup doctor` | Diagnose current bindings and availability; does not accept attachments |
-| `/rolegroup init` | Print effective bindings as JSONC (nothing written); does not accept attachments |
 | `/rolegroup stats` | Show local cumulative role-call statistics; does not accept attachments |
 | `/rg <task>` | Inject the delegate-by-role directive; accepts images/files |
 | `/rolegroup work <task>` | Long alias for `/rg` |
 
 A healthy report starts with `dsh-rolegroup doctor — 7 个在册角色` and ends with `✅ 无异常`.
 
-For an unregistered-provider repair example, snapshot warnings, and `init` export rules, see [ADVANCED.en.md](ADVANCED.en.md#diagnostic-details).
+For an unregistered-provider repair example and snapshot warnings, see [ADVANCED.en.md](ADVANCED.en.md#diagnostic-details).
 
 ## 7. Development
 

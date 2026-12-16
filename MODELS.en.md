@@ -33,5 +33,4 @@ The provider dropdown only lists providers **registered on this machine**. After
 or login) and restart `dsh web`, it appears in the dropdown: pick it, pick a model, save — the change applies to
 new sessions.
 
-To add a role that the built-in table does not have, click "+ Add role"; the tool name is the role name. For a
-record of the current bindings, run `/rolegroup init` (it prints them; it does not write a file).
+To add a role that the built-in table does not have, click "+ Add role"; the tool name is the role name.

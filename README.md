@@ -140,14 +140,13 @@ dsh --profile web --dump-config | grep -A1 dsh-rolegroup   # 应出现 - id: dsh
 | 命令 | 作用 |
 |---|---|
 | `/rolegroup doctor` | 诊断当前绑定与可用性；不接收附件 |
-| `/rolegroup init` | 打印当前生效绑定（JSONC，不写文件）；不接收附件 |
 | `/rolegroup stats` | 本机累计角色调用统计；不接收附件 |
 | `/rg <任务>` | 注入按角色委派指令；可附图片/文件 |
 | `/rolegroup work <任务>` | `/rg` 的长别名 |
 
 健康输出示例首行是 `dsh-rolegroup doctor — 7 个在册角色`，末行是 `✅ 无异常`。
 
-provider 未注册的修复示例、快照警告和 `init` 导出规则见 [ADVANCED.md](ADVANCED.md#诊断细节)。
+provider 未注册的修复示例与快照警告见 [ADVANCED.md](ADVANCED.md#诊断细节)。
 
 ## 7. 开发
 

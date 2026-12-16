@@ -86,8 +86,6 @@ local 附件后端的可配置默认值是：每消息 20 张图片、单张 50 
 
 ## 诊断细节
 
-`/rolegroup init` 打印当前生效绑定的 JSONC 快照，供留档或比对，不写文件。显式 `teamCompatible:true` 会导出；缺省或 `false` 省略该键。
-
 如果某个角色的 provider 没有注册，表下面会多一段错误，并把这一行的 provider 标成 ❌。这个角色不会被注册。兜底角色尤其要注意：被跳过的兜底路由等于不存在。内置的 `fallback` 绑在 `deepseek-official` 上，就是因为这个 provider 一定会注册：
 
 ```text

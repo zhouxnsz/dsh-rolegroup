@@ -86,8 +86,6 @@ The settings page reads through the Typert Remote endpoint `rolegroupStats/read`
 
 ## Diagnostic details
 
-`/rolegroup init` prints a JSONC snapshot of the current effective bindings for archiving or comparison; it writes no file. Explicit `teamCompatible:true` is exported; missing or `false` values omit the key.
-
 If a role's provider is not registered, an error block is appended below the table and the provider is marked ❌. The role is not registered. This matters most for a fallback role: a skipped fallback route does not exist. The built-in `fallback` role uses `deepseek-official` because that provider is always registered:
 
 ```text

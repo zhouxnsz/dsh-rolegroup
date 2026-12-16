@@ -20,8 +20,7 @@ dsh 的**角色化委派插件**：角色 = 名字 + 绑定模型 + persona；�
 | `lib/config.js` | settings 条目 `Config`（schemastery）——命名空间的对外契约 |
 | `lib/settings-table.js` | section ↔ 面板覆盖表的双向映射、跨字段校验 |
 | `lib/doctor.js` | 纯逻辑：快照读取/归一化、`auditRoles`、`renderDoctorText` |
-| `lib/command.js` | `/rolegroup` 命令面（doctor / init / work）与短命令 `/rg` |
-| `lib/init.js` | `/rolegroup init`：把当前生效绑定导出成 JSONC 文本（只打印，不落盘） |
+| `lib/command.js` | `/rolegroup` 命令面（doctor / stats / work）与短命令 `/rg` |
 | `lib/startup-scheduler.js` | 剪枝防抖 + 最大等待上限 |
 | `src/client/` | 浏览器侧：`controller.js`（纯逻辑）、`card.jsx`（列表/详情页壳与保存条）、`views/cards.jsx`（provider 分组卡片墙）、`styles.js`（内联样式）、`ui.jsx`（基础件）、`bindings.js`（纯投影）、`locales.js`（词典）、`meta.js`（版本/仓库元信息，版本由构建注入）、`settings-nav-icon.js`（设置页导航图标，官方 `settings.section.icon` 槽位）、`index.js`（槽位注册） |
 | `lib/client.js` | **构建产物**（esbuild 打包 `src/client/`）——**不要手改** |
@@ -151,8 +150,6 @@ graph/team 运行时）。它有值得学的点（**能力矩阵进系统提示*
   不要改成自动保存。
 - **插件不注册任何 HTTP 路由**（v0.11 起）。之前那条只读的 `/api/dsh-rolegroup/config` 随配置文件层
   一起删除；新增任何本机路由都要先想清楚暴露面并在 README 登记。
-- **`init` 只是导出器**：打印当前生效绑定的 JSONC 快照，不写文件、不接受 `--write/--project/--diff/--force`
-  （这些标志现在会被当作未知子命令）。
 - **provider 未注册的角色会被剪枝**（不注册、只记进 `invalid[]`）——但这条只对**显式配置**的角色成立：
   内置角色带备用链，会先沿链降级到 `deepseek-account` / `deepseek-official` 再谈剪枝（见上两条）。兜底角色尤其要留意：
   一条被剪枝的兜底路由等于不存在。

@@ -31,7 +31,6 @@ import {
   presetDisplayName,
   presetIdOf,
 } from '../lib/presets.js'
-import { renderBindingsExport } from '../lib/init.js'
 import { distinctModels, fallbackCount, providerGroups, routeText, rowTags } from '../src/client/bindings.js'
 
 // 必须在任何构建用例运行前读取；否则早前的 rebuild 会把陈旧/被污染的提交产物掩盖掉。
@@ -905,11 +904,11 @@ ok('command: parseRolegroupCommand 子命令解析，不做前缀模糊匹配（
   assert.deepEqual(parseRolegroupCommand('--help'), { kind: 'usage' })
   assert.deepEqual(parseRolegroupCommand('-h'), { kind: 'usage' })
   assert.deepEqual(parseRolegroupCommand('help'), { kind: 'usage' })
-  assert.deepEqual(parseRolegroupCommand('init'), { kind: 'init' })
-  assert.deepEqual(parseRolegroupCommand(' init '), { kind: 'init' })
-  // 自 v0.11 起 init 只是导出器：旧标志一律视为未知子命令（不许静默忽略）
-  assert.deepEqual(parseRolegroupCommand('init --write'), { kind: 'unknown', sub: 'init --write' })
-  assert.deepEqual(parseRolegroupCommand('init --force'), { kind: 'unknown', sub: 'init --force' })
+  assert.deepEqual(parseRolegroupCommand('init'), { kind: 'unknown', sub: 'init' })
+  assert.deepEqual(parseRolegroupCommand(' init '), { kind: 'unknown', sub: 'init' })
+  // v0.18：init 已删除，旧标志也只走通用未知子命令，不保留隐藏别名。
+  assert.deepEqual(parseRolegroupCommand('init --write'), { kind: 'unknown', sub: 'init' })
+  assert.deepEqual(parseRolegroupCommand('init --force'), { kind: 'unknown', sub: 'init' })
   // v0.13：work 子命令保留完整任务文本（含空格）
   assert.deepEqual(parseRolegroupCommand('work 分析 X'), { kind: 'work', task: '分析 X' })
   assert.deepEqual(parseRolegroupCommand('  work   分析 X  '), { kind: 'work', task: '分析 X' })
@@ -918,85 +917,43 @@ ok('command: parseRolegroupCommand 子命令解析，不做前缀模糊匹配（
   assert.deepEqual(parseRolegroupCommand('workfoo'), { kind: 'unknown', sub: 'workfoo' })
 })
 
-// --- /rolegroup init：按本机可用路由生成起始配置（layer 2）---
-ok('init: 导出当前生效绑定为 JSONC 文本（不再落盘/不再作为配置来源）（v0.11/AC-1）', () => {
-  const text = renderBindingsExport({ generatedAt: '2026-11-13' })
-  assert.ok(text.includes('"roles"'), text)
-  assert.ok(text.includes('生成时间：2026-11-13'), text)
-  assert.ok(text.includes('不再作为配置来源'), '导出文本必须说明它只是参考')
-  // 7 个内置角色全在，且每行带 provider/model
-  for (const name of Object.keys(DEFAULT_ROLES)) assert.ok(text.includes(`"${name}"`), `导出必须包含 ${name}`)
-  // 合法性：去掉注释后是合法 JSON
-  const stripped = text.split('\n').filter((line) => !line.trim().startsWith('//')).join('\n')
-  const parsed = JSON.parse(stripped)
-  assert.deepEqual(Object.keys(parsed.roles).sort(), Object.keys(DEFAULT_ROLES).sort())
-  // 不再提供落盘函数
-  assert.equal(typeof renderBindingsExport, 'function')
-})
-
-ok('init: 显式 teamCompatible:true 随快照导出，false/缺省保持旧形（reviewer 收口）', () => {
-  const text = renderBindingsExport({ roles: [
-    { toolName: 'coder', provider: 'p1', model: 'm1', teamCompatible: true },
-    { toolName: 'analyst', provider: 'p2', model: 'm2', teamCompatible: false },
-    { toolName: 'scout', provider: 'p3', model: 'm3' },
-  ] })
-  const stripped = text.split('\n').filter((line) => !line.trim().startsWith('//')).join('\n')
-  const parsed = JSON.parse(stripped)
-  assert.deepEqual(parsed.roles.coder, { provider: 'p1', model: 'm1', teamCompatible: true })
-  assert.deepEqual(parsed.roles.analyst, { provider: 'p2', model: 'm2' })
-  assert.deepEqual(parsed.roles.scout, { provider: 'p3', model: 'm3' })
-
-})
-
-await okAsync('command: /rolegroup init 导出面板生效表而非内置表（2026-12-04）', async () => {
-  const tmp = await mkdtemp(join(tmpdir(), 'dsh-rg-init-effective-'))
-  const prevHome = process.env.DSH_HOME
-  process.env.DSH_HOME = tmp
-  try {
-    const defs = []
-    const fakeCommands = { list: () => [], register: (definition) => { defs.push(definition); return () => {} } }
-    const fake = makeComposeCtx()
-    const originalGet = fake.ctx.get
-    fake.ctx.get = (name) => (name === 'commands' ? fakeCommands : originalGet(name))
-    const base = rolesToSection(mergeRoles(undefined).roles)
-    const changed = base.roles.map((role) => (role.toolName === 'analyst' ? { ...role, model: 'qwen3.8-max' } : role))
-    const entry = makeEntryConfig(changed, true)
-    await apply(fake.ctx, entry.config)
-    const rolegroup = defs.find((definition) => definition.name === 'rolegroup')
-    assert.ok(rolegroup, 'apply 后必须注册 /rolegroup 命令')
-    const printed = await rolegroup.handler({ rawInput: 'init' })
-    assert.equal(printed.kind, 'success', printed.text)
-    assert.ok(printed.text.includes('qwen3.8-max'), 'init 必须导出生效覆盖表，而不是内置表')
-  } finally {
-    if (prevHome === undefined) delete process.env.DSH_HOME
-    else process.env.DSH_HOME = prevHome
-  }
-})
-
-await okAsync('command: /rolegroup init 只导出绑定文本、不写任何文件（v0.11/AC-2）', async () => {
+await okAsync('command: /rolegroup init 已删除——统一未知、零 llm/快照调用且不写配置（v0.18）', async () => {
   const tmp = await mkdtemp(join(tmpdir(), 'dsh-rg-init-'))
   const prevHome = process.env.DSH_HOME
   process.env.DSH_HOME = tmp
   try {
     const defs = []
     const fakeCommands = { list: () => [], register: (definition) => { defs.push(definition); return () => {} } }
+    const calls = { llmReads: 0, listProviders: 0, listModels: 0, effectiveRoles: 0 }
     const llm = {
-      listProviders: () => [{ id: 'deepseek-official' }],
-      listModels: async () => [{ id: 'deepseek-flash' }, { id: 'deepseek-v4-pro' }],
+      listProviders: () => { calls.listProviders += 1; return [{ id: 'deepseek-official' }] },
+      listModels: async () => { calls.listModels += 1; return [{ id: 'deepseek-flash' }] },
     }
-    const fakeCtx = { get: (n) => (n === 'commands' ? fakeCommands : n === 'llm' ? llm : undefined), effect: (fn) => fn(), logger: { warn: () => {} } }
-    installRolegroupCommands(fakeCtx)
+    const fakeCtx = {
+      get: (name) => {
+        if (name === 'commands') return fakeCommands
+        if (name === 'llm') { calls.llmReads += 1; return llm }
+        return undefined
+      },
+      effect: (fn) => fn(),
+      logger: { warn: () => {} },
+    }
+    installRolegroupCommands(fakeCtx, {
+      effectiveRoles: () => { calls.effectiveRoles += 1; return [] },
+    })
     assert.deepEqual(defs.map((d) => d.name).sort(), ['rg', 'rolegroup'], '必须同时注册短/长命令')
     const rolegroup = defs.find((d) => d.name === 'rolegroup')
 
-    const printed = await rolegroup.handler({ rawInput: 'init' })
-    assert.equal(printed.kind, 'success', printed.text)
-    assert.ok(printed.text.includes('"analyst"'), '导出必须含角色')
-    assert.ok(printed.text.includes('不再作为配置来源'), '导出文本必须说明它只是参考')
-    assert.equal(existsSync(join(tmp, 'rolegroup.jsonc')), false, 'init 不得写任何配置文件')
-
-    const unknown = await rolegroup.handler({ rawInput: 'init --write' })
-    assert.equal(unknown.kind, 'error', '旧的 --write 必须报未知，不许静默忽略')
+    for (const rawInput of ['init', ' init ', 'init --write']) {
+      const result = await rolegroup.handler({ rawInput })
+      assert.equal(result.kind, 'error', `${rawInput} 必须报未知子命令`)
+      assert.ok(result.text.startsWith('未知子命令 "init"。\n\n用法：/rolegroup <子命令>'), result.text)
+      assert.equal(result.text.includes('  init '), false, '错误用法不得宣传 init')
+      assert.equal(result.text.includes('"roles"'), false, '错误结果不得输出绑定快照')
+      assert.equal(result.text.includes('当前生效绑定'), false, '错误结果不得输出导出器标题')
+    }
+    assert.deepEqual(calls, { llmReads: 0, listProviders: 0, listModels: 0, effectiveRoles: 0 })
+    assert.equal(existsSync(join(tmp, 'rolegroup.jsonc')), false, '未知 init 不得写任何配置文件')
   } finally {
     if (prevHome === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = prevHome
@@ -1030,8 +987,8 @@ ok('command: 注册元数据 name/description/input.hint，无条件 attachments
   const rg = defs.find((d) => d.name === 'rg')
   assert.ok(rolegroup, '必须注册 /rolegroup')
   assert.ok(rg, '必须注册 /rg')
-  assert.ok(typeof rolegroup.description === 'string' && rolegroup.description.length > 0 && rolegroup.description.length <= 80, rolegroup.description)
-  assert.equal(rolegroup.input?.hint, '[doctor|init|stats|work]')
+  assert.equal(rolegroup.description, '角色表体检、调用统计与按角色委派：doctor / stats / work')
+  assert.equal(rolegroup.input?.hint, '[doctor|stats|work]')
   assert.equal(rolegroup.input?.attachments, true)
   assert.equal(typeof rolegroup.handler, 'function')
   assert.ok(typeof rg.description === 'string' && rg.description.length > 0 && rg.description.length <= 80, rg.description)
@@ -1469,7 +1426,7 @@ await okAsync('command: /rolegroup 附件分支——AC-13/N6 非 work 统一拒
   const followups = []
   const agent = { session: { header: {} }, followup: (message) => followups.push(message) }
   const signal = new AbortController().signal
-  for (const rawInput of ['doctor', 'init', '', 'help', '--help', 'unknown']) {
+  for (const rawInput of ['doctor', '', 'help', '--help', 'unknown']) {
     const result = await rolegroup.handler({ rawInput, attachments: [image], agent, signal })
     assert.equal(result.kind, 'error', `${rawInput || '<裸输入>'} 必须拒绝附件`)
     assert.ok(result.text.startsWith(RG_NON_WORK_ATTACHMENT_ERROR), `${rawInput || '<裸输入>'}：${result.text}`)
@@ -5867,12 +5824,14 @@ ok('docs: README 中英图片引用落到 assets/（防止搬图/改名后公开
   }
 })
 
-await okAsync('docs: ADVANCED 锁 Team/init/备用链用户语义，CHANGELOG 分开定位 0.15 与 0.14 历史', async () => {
+await okAsync('docs: ADVANCED 锁 Team/备用链用户语义，当前文档删除 init，CHANGELOG 保留历史', async () => {
   const root = fileURLToPath(new URL('..', import.meta.url))
   const zhReadme = readFileSync(join(root, 'README.md'), 'utf8')
   const enReadme = readFileSync(join(root, 'README.en.md'), 'utf8')
   const zhAdvanced = readFileSync(join(root, 'ADVANCED.md'), 'utf8')
   const enAdvanced = readFileSync(join(root, 'ADVANCED.en.md'), 'utf8')
+  const zhModels = readFileSync(join(root, 'MODELS.md'), 'utf8')
+  const enModels = readFileSync(join(root, 'MODELS.en.md'), 'utf8')
   const changelog = readFileSync(join(root, 'CHANGELOG.md'), 'utf8')
   const headingBlock = (md, heading) => {
     const start = md.indexOf(heading)
@@ -5926,15 +5885,11 @@ await okAsync('docs: ADVANCED 锁 Team/init/备用链用户语义，CHANGELOG �
     for (const pattern of patterns) assert.match(block, pattern, `${file} Team 小节缺少用户语义 ${pattern}`)
   }
 
-  const zhInit = zhAdvanced.split('\n').find((line) => line.startsWith('`/rolegroup init` 打印'))
-  const enInit = enAdvanced.split('\n').find((line) => line.startsWith('`/rolegroup init` prints'))
-  assert.ok(zhInit && enInit, '两版 ADVANCED 都必须保留 init 导出说明')
-  for (const [file, line, needles] of [
-    ['ADVANCED.md', zhInit, ['供留档或比对', '不写文件', '显式 `teamCompatible:true` 会导出', '缺省或 `false` 省略该键']],
-    ['ADVANCED.en.md', enInit, ['archiving or comparison', 'writes no file', 'Explicit `teamCompatible:true` is exported', 'missing or `false` values omit the key']],
-  ]) {
-    for (const needle of needles) assert.ok(line.includes(needle), `${file} init 说明缺少「${needle}」`)
-  }
+  for (const [file, md] of [
+    ['README.md', zhReadme], ['README.en.md', enReadme],
+    ['ADVANCED.md', zhAdvanced], ['ADVANCED.en.md', enAdvanced],
+    ['MODELS.md', zhModels], ['MODELS.en.md', enModels],
+  ]) assert.equal(md.includes('/rolegroup init'), false, `${file} 不得再宣传已删除的 init`)
 
   assert.ok(zhReadme.includes('设置 → 角色配置'), '中文设置入口保持「角色配置」')
   assert.ok(enReadme.includes('Settings → Role Routing'), '英文设置入口必须与 en.title 一致')
@@ -5966,8 +5921,8 @@ await okAsync('docs: ADVANCED 锁 Team/init/备用链用户语义，CHANGELOG �
   const preamble = changelog.slice(0, firstVersion)
   assert.doesNotMatch(preamble, /0\.7\.0|dist-tags|npm[^\n]*latest/i, 'CHANGELOG 顶部不得保留内部里程碑史或动态 npm 注记')
   const versionHeadings = [...changelog.matchAll(/^## \[[^\]]+\].*$/gm)].map((match) => match[0])
-  assert.deepEqual(versionHeadings.slice(0, 2), ['## [0.17.0] — 2026-12-15', '## [0.16.0] — 2026-12-09'],
-    'CHANGELOG 前两个版本块必须依次是 Unreleased 与最新 release 发布准备日')
+  assert.deepEqual(versionHeadings.slice(0, 2), ['## [0.18.0] — 2026-12-16', '## [0.17.0] — 2026-12-15'],
+    'CHANGELOG 前两个版本块必须依次是最新与上一个 release')
 
   const changelogBlock = (version) => {
     const heading = `## [${version}]`
@@ -8074,19 +8029,22 @@ await okAsync('stats T1b/AC-15：compose finalize 未完成时归 unknown/reconf
   }
 })
 
-await okAsync('stats T1b/AC-17/18：精确 parser、USAGE 只加 stats、description/hint 更新', async () => {
+await okAsync('stats T1b/AC-17/18：精确 parser、USAGE 删除 init、description/hint 更新（v0.18）', async () => {
   assert.deepEqual(parseRolegroupCommand('  stats  '), { kind: 'stats' })
   assert.deepEqual(parseRolegroupCommand('stats extra'), { kind: 'unknown', sub: 'stats extra' })
   const { rolegroup } = makeStatsCommandCtx(() => createEmptyStats(STATS_EPOCH))
-  assert.ok(rolegroup.description.includes('调用统计') && rolegroup.description.length <= 80, rolegroup.description)
-  assert.equal(rolegroup.input.hint, '[doctor|init|stats|work]')
+  assert.equal(rolegroup.description, '角色表体检、调用统计与按角色委派：doctor / stats / work')
+  assert.equal(rolegroup.input.hint, '[doctor|stats|work]')
   const usage = await rolegroup.handler({ rawInput: '' })
   assert.equal(usage.kind, 'success')
   const lines = usage.text.split('\n')
-  assert.ok(lines.includes('  stats             角色调用统计（本机累计；不接收附件）'))
-  assert.ok(lines.includes('  doctor            角色表体检（读上次启动快照，比对当前 provider/模型可用性并给修复建议；不接收附件）'))
-  assert.ok(lines.includes('  init              导出当前生效的角色绑定（JSONC 文本；仅供留档/比对；不接收附件）'))
-  assert.ok(lines.includes('  work <任务>       按角色委派（同 /rg；可附图片/文件，纯附件可省略任务文本）'))
+  assert.deepEqual(lines, [
+    '用法：/rolegroup <子命令>',
+    '  doctor            角色表体检（读上次启动快照，比对当前 provider/模型可用性并给修复建议；不接收附件）',
+    '  stats             角色调用统计（本机累计；不接收附件）',
+    '  work <任务>       按角色委派（同 /rg；可附图片/文件，纯附件可省略任务文本）',
+    '  --help            显示本帮助',
+  ])
 })
 
 await okAsync('stats T1b/AC-19：命令全文含总览/角色/路由，排序与空态精确', async () => {
