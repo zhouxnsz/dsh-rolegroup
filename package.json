@@ -44,8 +44,7 @@
     "MODELS.en.md",
     "CHANGELOG.md",
     "assets/icon.svg",
-    "assets/banners",
-    "assets/screenshots"
+    "assets/banners"
   ],
   "scripts": {
     "link:deps": "node scripts/link-deployment-deps.mjs",

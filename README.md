@@ -129,10 +129,6 @@ dsh --profile web --dump-config | grep -A1 dsh-rolegroup   # 应出现 - id: dsh
 
 统计写在本机 `~/.dsh/plugins/dsh-rolegroup/stats.json`，不保存任务文本或工具参数。防抖、多进程限制、权限和旧主机降级见 [ADVANCED.md](ADVANCED.md#使用统计)。
 
-<p align="center">
-  <img src="assets/screenshots/rolegroup-settings-panel.png" alt="设置 → 角色配置：按 provider 分组的角色卡片墙" width="820">
-</p>
-
 ## 6. 诊断
 
 `/rolegroup doctor` 读取 `$DSH_HOME/plugins/dsh-rolegroup/last-startup.json`，与运行时 llm 服务比对，列出角色、路由、可用性和修复建议；内置备用档生效时会标明主路由与实际备用路由。

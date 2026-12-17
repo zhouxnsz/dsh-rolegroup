@@ -6056,8 +6056,8 @@ await okAsync('docs: README.md 与 README.en.md 章节编号 parity（双语防�
 })
 
 ok('docs: README 中英图片引用落到 assets/（防止搬图/改名后公开面出死链）', () => {
-  // 2026-11-27：README 增加品牌 banner 与设置面板截图。这里锁「至少引用一张、alt 非空、文件存在」，
-  // 不锁具体文件名或版式；截图更新时只换文件、不动断言。
+  // 2026-12-17：锁品牌/其它 README 图片的 alt 与存在性，保留「至少引用一张、alt 非空、文件存在」检查；
+  // 不锁具体文件名或版式。
   const root = fileURLToPath(new URL('..', import.meta.url))
   for (const file of ['README.md', 'README.en.md']) {
     const md = readFileSync(join(root, file), 'utf8')

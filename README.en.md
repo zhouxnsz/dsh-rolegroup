@@ -129,10 +129,6 @@ The Usage statistics tab shows total calls, true failures, active roles, latest 
 
 Statistics are stored locally in `~/.dsh/plugins/dsh-rolegroup/stats.json`, without task text or tool arguments. For debounce, multi-process limits, permissions, and old-host fallback, see [ADVANCED.en.md](ADVANCED.en.md#usage-statistics).
 
-<p align="center">
-  <img src="assets/screenshots/rolegroup-settings-panel.png" alt="Settings → Role Routing: role cards grouped by provider" width="820">
-</p>
-
 ## 6. Diagnostics
 
 `/rolegroup doctor` reads `$DSH_HOME/plugins/dsh-rolegroup/last-startup.json` and compares it with the live llm service. It lists roles, routes, availability, and repair hints; when a built-in fallback is active, it names both the primary and actual fallback routes.

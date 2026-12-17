@@ -21,6 +21,7 @@
 ### Changed
 
 - 中英品牌 banner 更新为 analyst / planner / coder / reviewer / scout / vision / fallback 七角色版本，不含 scribe；两张均为 1600×520 WebP。
+- 删除 README 中过期的设置面板截图，不再随 npm 包发布；中英品牌 banner 保留。
 - README 中英版本号、badge URL 与 alt 统一到 0.18.0，测试改为读取 `package.json` 的版本，避免下次发布漂移。
 - 统计写盘防抖文案按实际 `1000ms` 改为「1 秒 / one-second」；中文设置页词典同步，英文词典维持不带时长的原表述。
 
@@ -28,12 +29,12 @@
 
 - `npm test` 303 passed（本轮审计施工前为 288）。新增/反转回归做了 24 个单点破坏，均以 exit 1 验红；恢复实现后 `npm test` exit 0。Stats Remote 另用本机 Cordis 4.2.0、TypertRemoteService 与 TypertRegistry 跑真实所有权回归。
 - `npm run build:client` 已重建 `lib/client.js`，产物包含本轮 client 行为、样式与词典变更，不再只是版本号变化；`git diff --check` 通过。
-- 2026-12-17 浏览器实机使用 `dsh-browser-playwright-codex@0.9.1` 携带的 Playwright，在现有 `http://127.0.0.1:3080` 登录并打开设置 → 角色配置：DOM 显示 v0.18.0 与 analyst / planner / coder / reviewer / scout / vision / fallback 七角色，无 scribe；统计 tab 可打开并显示真实累计 51、真失败 1、活跃 6/7，随后返回角色配置。`assets/screenshots/rolegroup-settings-panel.png` 已替换为该次实机的 1648×1600 dialog 截图；独立 vision 复核通过，布局完整，未见 scribe、报错、遮挡或可见私人信息。
+- 2026-12-17 浏览器实机使用 `dsh-browser-playwright-codex@0.9.1` 携带的 Playwright，在现有 `http://127.0.0.1:3080` 登录并打开设置 → 角色配置：DOM 显示 v0.18.0 与 analyst / planner / coder / reviewer / scout / vision / fallback 七角色，无 scribe；统计 tab 可打开并显示真实累计 51、真失败 1、活跃 6/7，随后返回角色配置。
 - UNVERIFIED：真实宿主命令面板、故障注入、其它宿主/浏览器版本。上述浏览器实机只覆盖当前宿主版本的设置与统计路径。
 
 `/rolegroup init` and its JSONC exporter are removed with no export replacement. Built-in defaults still cover zero-configuration use, startup fallback resolution and `doctor` still expose actual fallback routes, and the settings panel still shows and edits the effective table; `stats`, `work`, and `/rg` are unchanged.
 
-The audit fixes legacy-`readonly` warnings and config-source-only updates, preserves normalization anomalies in `doctor`, and makes `link:deps` safe for dangling links and side-effect-free on import. The settings panel now ignores inactive leftover roles, allows local discard of non-dirty conflicts, clears statistics state on unmount, and disposes its controller with the client scope. Statistics Remote owns its service and endpoint through an awaited child fiber with idempotent cleanup. Both banners show the seven current roles, README version badges follow `package.json`, and the documented write debounce is one second. 303 tests pass; 24 targeted mutations were confirmed red and restored. A live check of the existing 3080 host used Playwright from `dsh-browser-playwright-codex@0.9.1`: the v0.18.0 settings DOM listed the seven current roles without scribe, and Usage stats showed 51 cumulative calls, 1 true failure, and 6/7 active roles. The settings-panel screenshot now comes from that session (1648×1600); an independent vision review passed for layout completeness, with no scribe, errors, occlusion, or visible private information. The real Host command palette, fault injection, and other Host/browser versions remain UNVERIFIED.
+The audit fixes legacy-`readonly` warnings and config-source-only updates, preserves normalization anomalies in `doctor`, and makes `link:deps` safe for dangling links and side-effect-free on import. The settings panel now ignores inactive leftover roles, allows local discard of non-dirty conflicts, clears statistics state on unmount, and disposes its controller with the client scope. Statistics Remote owns its service and endpoint through an awaited child fiber with idempotent cleanup. Both banners show the seven current roles, README version badges follow `package.json`, and the documented write debounce is one second. The stale settings-panel screenshot is removed from both READMEs and the npm package. 303 tests pass; 24 targeted mutations were confirmed red and restored. A live check of the existing 3080 host used Playwright from `dsh-browser-playwright-codex@0.9.1`: the v0.18.0 settings DOM listed the seven current roles without scribe, and Usage stats showed 51 cumulative calls, 1 true failure, and 6/7 active roles. The real Host command palette, fault injection, and other Host/browser versions remain UNVERIFIED.
 
 ---
 
