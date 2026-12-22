@@ -9,6 +9,7 @@ import { distinctModels, fallbackCount, providerGroups, routeText } from './bind
 import { Avatar, Chip, Field, LinkButton, SelectField, StatusPill, TextAreaField } from './ui.jsx'
 import { RoleCards } from './views/cards.jsx'
 import { StatsPanel } from './views/stats.jsx'
+import { UsageBalancePanel } from './views/usage-balance.jsx'
 
 const CSS_TAG_ID = 'dsh-rolegroup/card.jsx'
 if (typeof document !== 'undefined' && document.querySelector('style[data-plugin-css=' + JSON.stringify(CSS_TAG_ID) + ']') === null) {
@@ -37,6 +38,9 @@ const ERROR_KEYS = {
   reasoningEffort: 'fieldReasoningEffortError',
 }
 
+const formatMessage = (template, values) => String(template ?? '')
+  .replace(/\{(\w+)\}/g, (match, key) => (values[key] ?? match))
+
 // Navigation focus: after entering/leaving the detail, move focus to a visible element instead of
 // letting it land on body. Uses a post-event deferred callback (React has committed by then); no
 // useEffect/useRef, since the node render probes' react stub only provides useState. No document in
@@ -58,7 +62,11 @@ export function RolegroupCard(props) {
   const [pendingAdd, setPendingAdd] = useState(false)
   useEffect(() => {
     props.setStatsActive?.(false)
-    return () => props.setStatsActive?.(false)
+    props.setUsageActive?.(false)
+    return () => {
+      props.setStatsActive?.(false)
+      props.setUsageActive?.(false)
+    }
   }, [])
 
   if (props.view === 'summary') return t('description')
@@ -88,13 +96,26 @@ export function RolegroupCard(props) {
   const selectTab = (next) => {
     setTab(next)
     props.setStatsActive?.(next === 'stats')
+    props.setUsageActive?.(next === 'usage')
   }
+  const focusTab = (id) => focusSoon(() => document.getElementById(`dsh-rg-tab-${id}`))
+  const tabIds = ['config', 'stats', 'usage']
+  const tabs = [
+    { id: 'config', label: t('statsConfigTab') },
+    { id: 'stats', label: t('statsUsageTab') },
+    { id: 'usage', label: t('usageBalanceTab') },
+  ]
   const onTabKeyDown = (event) => {
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+    const current = tabIds.indexOf(tab)
+    let next
+    if (event.key === 'ArrowLeft') next = tabIds[(current + tabIds.length - 1) % tabIds.length]
+    else if (event.key === 'ArrowRight') next = tabIds[(current + 1) % tabIds.length]
+    else if (event.key === 'Home') next = tabIds[0]
+    else if (event.key === 'End') next = tabIds[tabIds.length - 1]
+    else return
     event.preventDefault()
-    const next = tab === 'config' ? 'stats' : 'config'
     selectTab(next)
-    focusSoon(() => document.getElementById(`dsh-rg-tab-${next}`))
+    focusTab(next)
   }
   const head = (
     <div className="dsh-rg-headBlock">
@@ -129,8 +150,16 @@ export function RolegroupCard(props) {
     )
   }
 
-  const catalogReady = state.catalog.status === 'ready'
-  const groups = state.catalog.groups
+  const catalog = state.catalog ?? {}
+  const catalogStatus = catalog.status ?? 'stale'
+  const groups = Array.isArray(catalog.groups) ? catalog.groups : []
+  const catalogHasLastGood = catalog.hasLastGood === true
+  const catalogActionable = catalog.actionable !== false
+  const catalogReady = catalogStatus === 'fresh' || catalogStatus === 'ready'
+    || ((catalogStatus === 'stale' || catalogStatus === 'error'
+      || catalogStatus === 'refreshing' || catalogStatus === 'loading') && catalogHasLastGood)
+  const catalogWarmError = catalogStatus === 'error' && (catalog.error?.kind ?? (catalogHasLastGood ? 'warm' : 'cold')) === 'warm'
+  const staleProviders = Array.isArray(catalog.staleProviders) ? catalog.staleProviders : []
   const modelsOf = (provider) => groups.find((group) => group.id === provider)?.models ?? []
   const dirtySummary = state.dirtyRoleCount === 1
     ? t('dirtyRoleOne')
@@ -165,6 +194,8 @@ export function RolegroupCard(props) {
   const openRole = (row) => {
     props.selectRole(row.toolName)
     setTab('config')
+    props.setStatsActive?.(false)
+    props.setUsageActive?.(false)
     setDetailName(row.toolName)
     setPendingAdd(false)
     setView('detail')
@@ -173,7 +204,8 @@ export function RolegroupCard(props) {
 
   const backToList = () => {
     const from = activeDetailName
-    if (tab === 'stats') props.setStatsActive?.(false)
+    props.setStatsActive?.(false)
+    props.setUsageActive?.(false)
     setTab('config')
     setView('list')
     setDetailName(null)
@@ -433,21 +465,61 @@ export function RolegroupCard(props) {
     )
   }
 
+  const catalogRefreshButton = (
+    <button
+      type="button"
+      className="dsh-rg-catalogRefresh"
+      data-catalog-refresh="true"
+      aria-label={t('catalogRefreshAria')}
+      title={t('catalogRefreshAria')}
+      aria-busy={catalogStatus === 'refreshing' ? 'true' : 'false'}
+      disabled={state.saving}
+      onClick={props.retryCatalog}
+    ><span aria-hidden="true">↻</span><span>{
+      catalogStatus === 'refreshing' ? t('catalogRefreshing')
+        : t('catalogRefresh')
+    }</span></button>
+  )
+
   const notices = (
     <div className="dsh-rg-globalNotices">
       {!state.writable ? <p className="dsh-rg-notice" role="status">{t('notWritable')}</p> : null}
-      {state.catalog.status === 'loading' ? <p className="dsh-rg-notice" role="status">{t('catalogLoading')}</p> : null}
-      {state.catalog.status === 'error' ? (
-        <div className="dsh-rg-catalogError" role="alert">
-          <span>{t('catalogError')}</span>
-          <button type="button" disabled={state.saving} onClick={props.retryCatalog}>{t('retryCatalog')}</button>
-        </div>
-      ) : null}
-      {state.catalog.partial ? <p className="dsh-rg-notice">{t('catalogPartial')}</p> : null}
+      <div className="dsh-rg-catalogNotices">
+          {catalogStatus === 'loading' || catalogStatus === 'refreshing' ? (
+            <p className="dsh-rg-notice" role="status">{t('catalogLoading')}</p>
+          ) : null}
+          {catalogStatus === 'error' ? (
+            <div className="dsh-rg-catalogError" role="alert" data-catalog-error={catalogWarmError ? 'warm' : 'cold'}>
+              <span>{catalogWarmError ? t('catalogWarmError') : t('catalogError')}</span>
+              <button type="button" data-catalog-retry="true" disabled={state.saving} onClick={props.retryCatalog}>{t('retryCatalog')}</button>
+            </div>
+          ) : null}
+          {catalogHasLastGood && (catalogStatus === 'stale' || catalogStatus === 'error'
+            || (catalogStatus === 'refreshing' && catalog.actionable === false)) ? (
+            <p className="dsh-rg-notice dsh-rg-catalogExpired" data-catalog-expired="global" role="status">{t('catalogPossiblyExpired')}</p>
+          ) : null}
+          {catalog.partial ? <p className="dsh-rg-notice" data-catalog-partial="true">{t('catalogPartial')}</p> : null}
+          {staleProviders.map((provider) => (
+            <p className="dsh-rg-notice dsh-rg-providerStale" data-provider-stale={provider} key={provider} role="status">
+              {formatMessage(t('catalogProviderStale'), { provider })}
+            </p>
+          ))}
+          {catalog.autoRefreshAvailable === false ? (
+            <p className="dsh-rg-notice dsh-rg-autoRefreshUnavailable" data-auto-refresh-unavailable="true" role="status">
+              {t('catalogAutoRefreshUnavailable')}
+            </p>
+          ) : null}
+      </div>
       {gaps.length > 0 ? (
         <div className="dsh-rg-gapNotice" role="status">
           <span>{gaps.length} {t('routeGapNotice')}</span>
-          <button type="button" disabled={disabled} onClick={props.fillUnavailableRoutes}>{t('fillRoutes')}</button>
+          <button
+            type="button"
+            data-fill-routes="true"
+            disabled={disabled || !catalogActionable}
+            aria-disabled={disabled || !catalogActionable ? 'true' : undefined}
+            onClick={props.fillUnavailableRoutes}
+          >{t('fillRoutes')}</button>
         </div>
       ) : null}
     </div>
@@ -471,29 +543,45 @@ export function RolegroupCard(props) {
         <>
           {head}
           <div className="dsh-rg-statsTabs" role="tablist" aria-label={t('statsTablistAria')}>
-            <button
-              type="button" role="tab" id="dsh-rg-tab-config" className={`dsh-rg-statsTab${tab === 'config' ? ' is-active' : ''}`}
-              aria-selected={tab === 'config' ? 'true' : 'false'} aria-controls="dsh-rg-panel-config" tabIndex={tab === 'config' ? 0 : -1}
-              disabled={state.saving} onClick={() => selectTab('config')} onKeyDown={onTabKeyDown}
-            >{t('statsConfigTab')}</button>
-            <button
-              type="button" role="tab" id="dsh-rg-tab-stats" className={`dsh-rg-statsTab${tab === 'stats' ? ' is-active' : ''}`}
-              aria-selected={tab === 'stats' ? 'true' : 'false'} aria-controls="dsh-rg-panel-stats" tabIndex={tab === 'stats' ? 0 : -1}
-              disabled={state.saving} onClick={() => selectTab('stats')} onKeyDown={onTabKeyDown}
-            >{t('statsUsageTab')}</button>
+            {tabs.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                id={`dsh-rg-tab-${item.id}`}
+                className={`dsh-rg-statsTab${tab === item.id ? ' is-active' : ''}`}
+                aria-selected={tab === item.id ? 'true' : 'false'}
+                aria-controls={`dsh-rg-panel-${item.id}`}
+                tabIndex={tab === item.id ? 0 : -1}
+                disabled={state.saving}
+                onClick={() => { selectTab(item.id); focusTab(item.id) }}
+                onKeyDown={onTabKeyDown}
+              >{item.label}</button>
+            ))}
           </div>
           <div className="dsh-rg-tabPanel" role="tabpanel" id={`dsh-rg-panel-${tab}`} aria-labelledby={`dsh-rg-tab-${tab}`}>
-            {tab === 'stats' ? <StatsPanel stats={state.stats} t={t} onRefresh={props.refreshStats} /> : (
+            {tab === 'stats' ? <StatsPanel stats={state.stats} t={t} onRefresh={props.refreshStats} /> : tab === 'usage' ? (
+              <UsageBalancePanel
+                usage={state.usage ?? {}}
+                t={t}
+                onToggle={(enabled) => props.setUsageEnabled?.(enabled)}
+                onRefresh={() => props.refreshUsage?.()}
+                onOpenModelSettings={props.onOpenModelSettings}
+              />
+            ) : (
               <>
                 <div className="dsh-rg-summaryLine">
                   <p className="dsh-rg-summaryText">
                     {`${rows.length} ${t('roleCount')} · ${providerCount} ${t('providerCount')} · ${distinctModels(rows)} ${t('modelCount')}`}
                   </p>
-                  <StatusPill tone={state.mode === 'custom' ? 'on' : 'neutral'}>
-                    {state.mode === 'custom'
-                      ? `${t('statusCustom')} · ${state.overrides ?? 0} ${t('overridesCount')}`
-                      : t('statusOfficial')}
-                  </StatusPill>
+                  <div className="dsh-rg-summaryActions">
+                    <StatusPill tone={state.mode === 'custom' ? 'on' : 'neutral'}>
+                      {state.mode === 'custom'
+                        ? `${t('statusCustom')} · ${state.overrides ?? 0} ${t('overridesCount')}`
+                        : t('statusOfficial')}
+                    </StatusPill>
+                    {catalogRefreshButton}
+                  </div>
                 </div>
                 {notices}
                 {rows.length > 0 ? (
@@ -530,6 +618,7 @@ export function RolegroupCard(props) {
             <div className="dsh-rg-detailBadges">
               <Chip>{detailRow.isCustom ? t('roleCustom') : t('roleBuiltin')}</Chip>
               {detailRow.modified ? <StatusPill tone="warn">{t('modified')}</StatusPill> : null}
+              {catalogRefreshButton}
             </div>
             {detailRow.isCustom ? (
               <button

@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/dsh-rolegroup"><img src="https://img.shields.io/badge/version-0.18.0-4D6BFE" alt="version 0.18.0"></a>
+  <a href="https://www.npmjs.com/package/dsh-rolegroup"><img src="https://img.shields.io/badge/version-0.19.0-4D6BFE" alt="version 0.19.0"></a>
   <a href="https://www.npmjs.com/package/dsh-rolegroup"><img src="https://img.shields.io/npm/dm/dsh-rolegroup?label=downloads" alt="npm downloads"></a>
   <a href="LICENSE"><img src="https://img.shields.io/npm/l/dsh-rolegroup" alt="MIT"></a>
   <img src="https://img.shields.io/badge/dsh-%E2%89%A50.3.0--rc.1-4D6BFE" alt="dsh >= 0.3.0-rc.1">
@@ -20,7 +20,7 @@
 
 > A community-maintained DeepSeek Harness (dsh) plugin, not an official DeepSeek product.
 >
-> This README describes **0.18.0**. Requires dsh **≥ 0.3.0-rc.1** (verified on 0.3.0-rc.1).
+> This README describes **0.19.0**. Requires dsh **≥ 0.3.0-rc.1** (verified on 0.3.0-rc.1).
 
 ## Contents
 
@@ -42,6 +42,7 @@ dsh-rolegroup is a quick way to put "which model should handle which kind of wor
 - **Two configuration layers**: the built-in table plus optional panel overrides. A role can carry a primary route, reasoning effort, DeepSeek fallback chain, and persona; panel saves apply to new sessions.
 - **Diagnostics**: `/rolegroup doctor` lists effective routes, availability, and repair hints.
 - **No orchestration**: DAGs, multi-round collaboration, and state stay with Agent Teams or other plugins.
+- **Delegation criteria**: delegate only with clear deliverables, write ownership, acceptance, and a concrete benefit from the role's model. Checkboxes in a specification are not a delegation count. The main session owns execution batches, dependencies, integration, the final diff, and stopping; continue the same task where possible, keep one writer per shared file, and never retry failures automatically.
 
 ## 2. Quick start
 
@@ -122,6 +123,24 @@ Built-in roles fall back only to the two DeepSeek providers bundled with dsh: `d
 - **Editing**: provider, model, reasoning effort, and summary stay up front; fallback routes, Team compatibility, persona, and tool name are under Advanced, closed by default. The save bar appears only with unsaved changes or save feedback.
 - **Role management**: custom roles can be added, renamed, and deleted; built-in roles have no delete control. "Restore official defaults" appears only while the panel overrides the built-in table.
 - **Failures**: validation, write, and conflict failures keep the draft so you can fix it and retry, or discard it explicitly.
+
+### Model catalog freshness
+
+Six signals drive the model catalog: five Remote events `llm/adapters-updated`, `llm/models-updated`, `settings/document-updated`, `credentials/record-updated`, `credentials/reference-updated`, plus connection reset `connection/reset`. While the panel is visible, any signal triggers a refresh; while hidden, it only marks the catalog stale without sending a request. Reopening the panel does not refetch when fresh; stale, cold/warm error, or a missing last-successful catalog each refetch once. The manual Refresh catalog control stays available in fresh, stale, and error states and starts one request immediately; there is no TTL, polling, or background prefetch.
+
+During a refresh the last successful catalog stays visible (SWR). A failed refresh keeps old values and marks them possibly out of date; an initial failure shows a cold error and never presents an empty catalog as success. A partial snapshot is still a success: successful providers use new values, while failed providers keep their previous information and are marked possibly out of date individually, not confirmed unregistered. Refreshes and failures never change unsaved drafts, saved bindings, the current selection, primary routes, or fallback chains; old references outside the catalog stay marked unavailable. When stale or a provider may be out of date, Fill with available models stays visible but disabled, old reasoning metadata is display-only and does not add save errors, and only fresh confirmed providers regain fill and hard validation.
+
+If the host omits a catalog signal or subscription fails, the panel says automatic refresh is unavailable; the other events, statistics tab, settings section, and manual refresh keep working. Client delivery of some events has not been verified in real hosts and depends on the host version.
+
+### Read-only usage and balances (Host)
+
+Usage and balances is the third tab, after Role configuration and Usage statistics. Its master switch is off by default. Once enabled, the independent `usageEnabled` boolean preference is saved through the plugin's settings Config and survives Cmd+R, new controllers, and plugin reloads until the user turns it off and the preference is removed. This plugin-level field stays separate from role rows and uses the Host settings channel shared by Web and Desktop. No usage values, balances, credentials, or query results are persisted. Reads require both an enabled switch and an active usage tab; mounting, staying on another tab, or being switched off sends no query. Turning it off or leaving the tab hides values immediately and invalidates in-flight responses. Returning to an enabled tab starts a fresh query, and manual Refresh remains available while enabled and active.
+
+The page shows only the OpenCode Go plan-window card and the DeepSeek account-wallet card. Its content is capped at 720px on wide screens and naturally fills 100% of narrower containers; rolling, weekly, and monthly windows stack vertically in that order. Reset times use `yyyy年MM月dd日 HH:mm:ss` in Asia/Shanghai (UTC+8), with the original ISO value preserved in the tooltip. When a provider's latest read fails, its previous values and the new safe error appear together until a later success clears the error. Unconfigured providers say so. Through the official `settings.notice` `openSettings` bridge, OpenCode opens `models` and a DeepSeek account opens `account`; if navigation is unavailable, only configuration guidance is shown. Role-related or configured providers stay in the main list; only unused, unconfigured providers get individual collapsible Connectable sections whose summaries still say Not configured.
+
+The Host exposes a read-only `rolegroupUsage/read` (Typert child fiber) only to owner callers, checking the call principal inside the method; it registers no non-owner policy or HTTP route and never changes role routes, drafts, bindings, or fallback chains. Results contain only `opencode-go` and `deepseek-account`, discriminated as `usage-windows`, `wallets`, `unconfigured`, `unsupported`, or `error`; Qwen and `deepseek-official` produce no entry.
+
+Each OpenCode Go read locates `apiKeyEnv` in the `opencode-go` settings profile; when absent, only the documented `OPENCODE_API_KEY` default is used through the credentials service, and a missing explicit reference never falls back to that default. The Host calls the fixed `GET https://opencode.ai/inference/go/v1/usage` with a Host-side Bearer header, `redirect:'error'`, and an AbortController timeout; missing percentages or reset times remain unknown, never 0 or fabricated times. DeepSeek only reuses `deepseek-account`'s `getBalance`. The Remote preserves original amount strings per recharge/bonus wallet and currency; the page rounds to two decimal places with string arithmetic, and the full original value remains in the amount's tooltip. These are account funds, not token quota, and the integration never signs in, out, or tops up. Missing configuration or credentials returns `unconfigured` without external queries. One provider's failure leaves the other's success intact; errors carry only fixed codes and safe messages, and credentials, masked previews, or paths never enter results or logs. OpenCode's live response and 401/403/429 semantics and DeepSeek's live multi-currency balances remain UNVERIFIED until a separate authorized read-only probe.
 
 ### Usage statistics
 

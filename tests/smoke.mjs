@@ -538,6 +538,35 @@ ok('roleAnnouncement: 文档任务分流到 coder，纯文档以简报为规格'
   }
 })
 
+ok('roleAnnouncement: 委派需独立收益；主会话集成止损、单写者、续作与异常接管', () => {
+  const merged = mergeRoles(undefined)
+  const text = roleAnnouncement(merged.roles)
+  for (const needle of [
+    '交付边界、写所有权、验收方法和角色收益',
+    '没有明确收益就不派',
+    '主会话负责执行批次、依赖、集成、最终 diff 与止损',
+    'checkbox 不等于委派次数',
+    '优先用 send_message 续作同一角色',
+    '共享文件保持单写者',
+    '冻结的集成或高风险检查点',
+    '重复失败、传输异常或连续无新证据时停止',
+    '不自动重试',
+    '主会话读取现状后接管',
+    '用户质疑范围或耗时后不得再启动新子任务',
+    '实现单元可独立交付且确有模型收益时才用 coder',
+    '同文件连续迭代或需要持续协调的实现由主会话直接做',
+  ]) assert.ok(text.includes(needle), `公告缺少委派边界「${needle}」：${text}`)
+  assert.equal(text.includes('实现任务：代码/测试已有结构化计划或规格的用 coder'), false,
+    '不得保留“有规格就一律 coder”的旧无条件分流')
+
+  const planner = merged.roles.find((role) => role.toolName === 'planner')
+  assert.ok(planner, '内置 planner 必须存在')
+  assert.ok(planner.persona.includes('任务粒度以独立验收与执行批次为准'))
+  assert.ok(planner.persona.includes('checkbox 数不等于委派次数'))
+  assert.ok(planner.persona.includes('不为使用角色而拆分'))
+  assert.equal(planner.persona.includes('任务粒度以「一个 coder 一轮能闭环」为准'), false)
+})
+
 // --- v0.12：委派方法论（plans/v0.12-delegation-methodology.md）---
 // 2026-11-16 四臂对照：简报里写“如果全真就说 5/5 TRUE”会让 analyst 把 5 条部分成立的命题
 // 全判 TRUE 并编造引用；中性简报的 A 臂逐字准确。故公告必须要求“不要预设结论分布”，
@@ -2226,7 +2255,7 @@ function makeFakeCtx({ services = {}, on, effect } = {}) {
     },
     get: (n) => resolvedServices[n],
     plugin: (mod, cfg) => { // 桩 fiber：记录调用但不真加载 subagent 模块
-      if (mod?.name === 'dsh-rolegroup: stats remote') {
+      if (mod?.name === 'dsh-rolegroup: stats remote' || mod?.name === 'dsh-rolegroup: usage remote') {
         const cleanups = []
         let cleanupTask
         const runCleanups = () => {
@@ -2718,8 +2747,8 @@ await okAsync('config: Config 形状/字段口径/volatile 位置/接管判据�
   const deref = (node) => (typeof node === 'number' ? json.refs[String(node)] : node)
   const root = deref(json.uid ?? json)
   assert.equal(root.type, 'object')
-  assert.deepEqual(Object.keys(root.dict).sort(), ['enabled', 'roles'],
-    '顶层字段须恰为 enabled + roles（enabled 是接管判据，不可省）')
+  assert.deepEqual(Object.keys(root.dict).sort(), ['enabled', 'roles', 'usageEnabled'],
+    '顶层只新增独立 usageEnabled 偏好；enabled 仍是角色接管判据，角色行保持不变')
   // lib/index.js 用 ROLEGROUP_CONFIG_TOP_FIELDS 判别「条目 Config vs 测试注入项」：
   // 该清单必须与 schema 顶层字段**严格一致**，否则新增字段后判别会静默失效（收口审查 N-1）。
   assert.deepEqual([...ROLEGROUP_CONFIG_TOP_FIELDS].sort(), Object.keys(root.dict).sort(),
@@ -2774,7 +2803,14 @@ await okAsync('config: teamCompatible 是无默认值 optional boolean；string/
   assert.equal(teamSchema.type, 'boolean')
   assert.equal(Object.hasOwn(teamSchema.meta ?? {}, 'default'), false, '不得给 teamCompatible 配默认值')
   assert.notEqual(teamSchema.meta?.required, true, 'teamCompatible 必须 optional')
-  assert.deepEqual(ROLEGROUP_CONFIG_TOP_FIELDS, ['enabled', 'roles'], '不得新增顶层开关')
+  // usageEnabled 是独立的插件级偏好；角色保存载荷仍只写 enabled/roles，不把偏好混进角色行。
+  assert.deepEqual(ROLEGROUP_CONFIG_TOP_FIELDS, ['enabled', 'roles', 'usageEnabled'],
+    'Config 仅新增跨端 usageEnabled 偏好，Host 角色表仍由 enabled/roles 决定')
+  assert.equal(Config({}).usageEnabled.get(), false, '无保存偏好时默认关闭')
+  assert.equal(Config({ usageEnabled: true }).usageEnabled.get(), true)
+  assert.throws(() => Config({ usageEnabled: 'yes' }), undefined, '偏好只接受 boolean')
+  assert.deepEqual(settingsSectionOf({ enabled: true, roles: [], usageEnabled: true }), { roles: [] },
+    '额度偏好不得进入角色生效表')
 
   const legacy = { toolName: 'custom_ok', provider: 'p', model: 'm' }
   const parsedLegacyRows = Config({ roles: [legacy] }).roles.get()
@@ -3214,10 +3250,12 @@ function announcementWithoutTeamForTest(roles) {
     ...roles.map((r) => `- \`${r.toolName}\`（${r.provider}/${r.model}）：${r.summary}`),
     noTeamUsage,
     '委派时 `description` 会作为子任务标题显示在页面上；请写成「任务摘要 · provider/model」，例如「登录校验实现 · kimi-coding/k3.1-pro」，方便一眼看出用了哪个模型。',
+    '委派前先确认交付边界、写所有权、验收方法和角色收益；没有明确收益就不派。主会话负责执行批次、依赖、集成、最终 diff 与止损；规格或计划中的 checkbox 不等于委派次数。',
+    '同一实现需要追加工作时优先用 send_message 续作同一角色；共享文件保持单写者；reviewer 在冻结的集成或高风险检查点介入。重复失败、传输异常或连续无新证据时停止，不自动重试；主会话读取现状后接管。用户质疑范围或耗时后不得再启动新子任务。',
     '把任务简报写完整：背景、目标、约束、验收、已知事实（文件:行号）、待核验命题；角色不继承父会话的对话历史或已加载的技能正文，项目指令与技能目录由角色 preset 按子会话 cwd 重新组合，简报仍须自包含；未分类的轻量任务用 `fallback`。',
     `不要预设结论分布（不要写「应该全真/应该有问题」），引用逐字。${evidenceRule}`,
     '子任务结论是输入，不是裁决：抽查引用。代码定位/事实取证用 scout；带验收标准的收口核对用 reviewer；设计判断用 analyst。',
-    '实现任务：代码/测试已有结构化计划或规格的用 coder（路径随简报给出）；未形成计划的可先派 planner。文档回填、报告、spec 维护也走 coder；纯文档任务以简报为规格，不要求独立计划文件，简报必须给目标文件、事实来源与风格要求，不得先改派 planner。',
+    '实现任务：代码/测试已有结构化计划或规格、实现单元可独立交付且确有模型收益时才用 coder（路径随简报给出）；小改、同文件连续迭代或需要持续协调的实现由主会话直接做。确需规划时，未形成计划的可先派 planner。文档回填、报告、spec 维护也走 coder；纯文档任务以简报为规格，不要求独立计划文件，简报必须给目标文件、事实来源与风格要求，不得先改派 planner。',
     '角色↔模型搭配由 dsh-rolegroup 配置管理，改配置无需改工作流。',
   ].join('\n')
 }
@@ -4552,6 +4590,560 @@ function makeFakeClientCtx(catalogResult) {
 const flushMicrotasks = () => new Promise((r) => setImmediate(r))
 const IDLE_CTX = () => makeFakeClientCtx({ ok: true, value: { groups: [], failures: [] } })
 
+// --- refresh-model-catalog-and-add-balances / 1.1：共享夹具（仅测试侧，不实现产品逻辑） ---
+// 规格来源：openspec/changes/refresh-model-catalog-and-add-balances/
+//   specs/model-catalog-freshness/spec.md、specs/provider-usage-balances/spec.md、design.md D1/D3/D7/D8/D10。
+// OpenCode 官方 usage 文档来源：https://opencode.ai/docs/console/go/（Usage 节，2026-12-21 抓取）。
+//   文档确认 GET https://opencode.ai/inference/go/v1/usage，响应 usage.rolling/weekly/monthly
+//   各含 status(ok|rate-limited) / percent(0–100 已用整数) / resetsAt(ISO 8601)，401=无效 key、403=无权益。
+//   文档未定义整请求 429 契约；其 query-rate-limited 映射、401/403/429 的实际语义与实网响应结构，
+//   以及 DeepSeek getBalance 实网多币种余额，在 2026-12-21 均为 UNVERIFIED（这里只锁离线 fixture）。
+
+const RG_CATALOG_EVENT_NAMES = frozenFixture([
+  { event: 'llm/adapters-updated', transport: 'remote' },
+  { event: 'llm/models-updated', transport: 'remote' },
+  { event: 'settings/document-updated', transport: 'remote' },
+  { event: 'credentials/record-updated', transport: 'remote' },
+  { event: 'credentials/reference-updated', transport: 'remote' },
+  { event: 'connection/reset', transport: 'ctx' },
+])
+const RG_CATALOG_REMOTE_EVENT_NAMES = Object.freeze(
+  RG_CATALOG_EVENT_NAMES.filter((item) => item.transport === 'remote').map((item) => item.event),
+)
+const RG_CATALOG_PROVIDER_P = 'provider-p'
+const RG_CATALOG_PROVIDER_Q = 'provider-q'
+const RG_CATALOG_PROVIDER_R = 'provider-r'
+const RG_CATALOG_TIMESTAMP = '2026-12-21T06:00:00.000Z'
+
+function cloneFixture(value) {
+  return JSON.parse(JSON.stringify(value))
+}
+
+function frozenFixture(value) {
+  const clone = cloneFixture(value)
+  const freeze = (item) => {
+    if (item === null || typeof item !== 'object' || Object.isFrozen(item)) return item
+    for (const child of Object.values(item)) freeze(child)
+    return Object.freeze(item)
+  }
+  return freeze(clone)
+}
+
+function makeDeferred() {
+  let resolve
+  let reject
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej })
+  return { promise, resolve, reject }
+}
+
+function makeDeferredCatalogScenario() {
+  const calls = []
+  const pending = []
+  const rpc = () => {
+    calls.push('models/catalog')
+    const deferred = makeDeferred()
+    pending.push(deferred)
+    return deferred.promise
+  }
+  return { calls, pending, rpc }
+}
+
+function makeDeferredCatalogCtx() {
+  const scenario = makeDeferredCatalogScenario()
+  const ctx = {
+    calls: scenario.calls,
+    remote: {
+      models: { catalog: scenario.rpc },
+      session: { modelCatalog: async () => {
+        scenario.calls.push('session/modelCatalog')
+        throw new Error('legacy remote.session.modelCatalog must not be called')
+      } },
+    },
+  }
+  return { ctx, calls: scenario.calls, pending: scenario.pending }
+}
+
+const RG_CATALOG_PRIOR_SNAPSHOT = frozenFixture({
+  ok: true,
+  value: {
+    groups: [
+      { id: RG_CATALOG_PROVIDER_P, name: 'Provider P', models: [{ id: 'p-old', name: 'P Old' }] },
+      { id: RG_CATALOG_PROVIDER_Q, name: 'Provider Q', models: [{ id: 'q-old', name: 'Q Old' }] },
+    ],
+    default: { provider: RG_CATALOG_PROVIDER_Q, model: 'q-old' },
+    failures: [],
+  },
+})
+
+const RG_CATALOG_PARTIAL_SNAPSHOT = frozenFixture({
+  ok: true,
+  value: {
+    groups: [
+      { id: RG_CATALOG_PROVIDER_Q, name: 'Provider Q', models: [{ id: 'q-new', name: 'Q New' }] },
+    ],
+    default: { provider: RG_CATALOG_PROVIDER_Q, model: 'q-new' },
+    failures: [{ id: RG_CATALOG_PROVIDER_P, name: 'Provider P', message: 'provider P query failed' }],
+  },
+})
+
+const RG_CATALOG_RESPONSE_A = frozenFixture({
+  ok: true,
+  value: {
+    groups: [{ id: 'provider-a', name: 'Provider A', models: [{ id: 'a-model', name: 'A Model' }] }],
+    default: { provider: 'provider-a', model: 'a-model' },
+    failures: [],
+  },
+})
+
+const RG_CATALOG_RESPONSE_B = frozenFixture({
+  ok: true,
+  value: {
+    groups: [{ id: 'provider-b', name: 'Provider B', models: [{ id: 'b-model', name: 'B Model' }] }],
+    default: { provider: 'provider-b', model: 'b-model' },
+    failures: [],
+  },
+})
+
+const RG_CATALOG_ERROR_RESPONSE = frozenFixture({
+  ok: false,
+  error: { code: 'catalog-unavailable', message: 'catalog query failed' },
+})
+const RG_CATALOG_WARM_ERROR_RESPONSE = frozenFixture({
+  ok: false,
+  error: { code: 'catalog-warm-failure', message: 'catalog refresh failed' },
+})
+const RG_CATALOG_COLD_ERROR_RESPONSE = frozenFixture({
+  ok: false,
+  error: { code: 'catalog-cold-failure', message: 'catalog initial load failed' },
+})
+
+const RG_USAGE_SECRET_SENTINEL = 'RG_USAGE_SECRET_SENTINEL_DO_NOT_LEAK_7f3a'
+const RG_USAGE_PROVIDER_IDS = frozenFixture(['opencode-go', 'deepseek-account'])
+const RG_USAGE_KINDS = frozenFixture(['usage-windows', 'wallets', 'unconfigured', 'unsupported', 'error'])
+const RG_USAGE_WINDOW_IDS = frozenFixture(['rolling', 'weekly', 'monthly'])
+const RG_USAGE_WINDOW_STATUSES = frozenFixture(['ok', 'rate-limited'])
+const RG_USAGE_WALLET_KINDS = frozenFixture(['recharge', 'bonus'])
+const RG_USAGE_UNCONFIGURED_REASONS = frozenFixture(['missing-profile', 'missing-credentials'])
+const RG_USAGE_UNSUPPORTED_REASONS = frozenFixture(['current-auth-not-queryable'])
+const RG_USAGE_ERROR_CODES = frozenFixture([
+  'invalid-key',
+  'no-entitlement',
+  'query-rate-limited',
+  'timeout',
+  'invalid-response',
+  'network',
+  'unavailable',
+])
+const RG_USAGE_KIND_FIELDS = frozenFixture({
+  'usage-windows': ['kind', 'provider', 'queriedAt', 'windows'],
+  wallets: ['kind', 'provider', 'queriedAt', 'wallets'],
+  unconfigured: ['kind', 'provider', 'reason'],
+  unsupported: ['kind', 'provider', 'reason'],
+  error: ['error', 'kind', 'provider', 'queriedAt'],
+})
+const RG_USAGE_QUERIED_AT = '2026-12-21T06:00:00.000Z'
+
+// 官方文档示例逐字抄录；仅作文档契约 fixture，非实网采样。
+const RG_OPENCODE_USAGE_DOC_RESPONSE = frozenFixture({
+  usage: {
+    rolling: { status: 'ok', percent: 30, resetsAt: '2026-11-21T15:00:00.000Z' },
+    weekly: { status: 'rate-limited', percent: 100, resetsAt: '2026-11-23T00:00:00.000Z' },
+    monthly: { status: 'ok', percent: 50, resetsAt: '2026-12-01T00:00:00.000Z' },
+  },
+})
+
+const RG_OPENCODE_WINDOWS = frozenFixture([
+  { window: 'rolling', status: 'ok', percent: 30, resetsAt: '2026-11-21T15:00:00.000Z' },
+  { window: 'weekly', status: 'rate-limited', percent: 100, resetsAt: '2026-11-23T00:00:00.000Z' },
+  { window: 'monthly', status: 'ok', percent: 50, resetsAt: '2026-12-01T00:00:00.000Z' },
+])
+
+// DeepSeek getBalance 成功响应形状来自已安装 dsh 0.3.0-rc.4 的 AccountDetails['balance']
+// （status:'ready' + value + bonusWallets；AccountWallet = {currency, balance:string}）。
+// 金额含尾零、指数写法与超出普通浮点精度的大数；实网返回值与币种集合 UNVERIFIED。
+const RG_DEEPSEEK_BALANCE_FIXTURE = frozenFixture({
+  status: 'ready',
+  value: [
+    { currency: 'CNY', balance: '500.0000' },
+    { currency: 'USD', balance: '12345678901234567890.12345678901234567890' },
+  ],
+  bonusWallets: [
+    { currency: 'CNY', balance: '12.3400' },
+    { currency: 'USD', balance: '0E-16' },
+  ],
+})
+
+// 前向兼容 fixture：当前 dsh 契约只列 CNY|USD，但 usage 对外契约 currency 为 string；
+// 新增币种必须原样透传，不得过滤或换算（实网尚未采样该币种，UNVERIFIED）。
+const RG_DEEPSEEK_BALANCE_EXTRA_CURRENCY = frozenFixture({
+  status: 'ready',
+  value: [{ currency: 'EUR', balance: '1234.5600' }],
+  bonusWallets: [],
+})
+
+const RG_DEEPSEEK_WALLETS = frozenFixture([
+  { wallet: 'recharge', currency: 'CNY', balance: '500.0000' },
+  { wallet: 'recharge', currency: 'USD', balance: '12345678901234567890.12345678901234567890' },
+  { wallet: 'bonus', currency: 'CNY', balance: '12.3400' },
+  { wallet: 'bonus', currency: 'USD', balance: '0E-16' },
+])
+
+const RG_DEEPSEEK_EXTRA_CURRENCY_WALLET = frozenFixture({
+  wallet: 'recharge', currency: 'EUR', balance: '1234.5600',
+})
+
+const RG_USAGE_WINDOW_ENTRY = frozenFixture({
+  provider: 'opencode-go',
+  kind: 'usage-windows',
+  queriedAt: RG_USAGE_QUERIED_AT,
+  windows: RG_OPENCODE_WINDOWS,
+})
+
+const RG_USAGE_WALLET_ENTRY = frozenFixture({
+  provider: 'deepseek-account',
+  kind: 'wallets',
+  queriedAt: RG_USAGE_QUERIED_AT,
+  wallets: RG_DEEPSEEK_WALLETS,
+})
+
+const RG_USAGE_SUCCESS_PAYLOAD = frozenFixture({
+  version: 1,
+  providers: [RG_USAGE_WINDOW_ENTRY, RG_USAGE_WALLET_ENTRY],
+})
+
+const RG_USAGE_ERROR_CASES = frozenFixture([
+  {
+    status: 401,
+    code: 'invalid-key',
+    entry: {
+      provider: 'opencode-go',
+      kind: 'error',
+      queriedAt: RG_USAGE_QUERIED_AT,
+      error: { code: 'invalid-key', message: 'OpenCode API key is invalid' },
+    },
+  },
+  {
+    status: 403,
+    code: 'no-entitlement',
+    entry: {
+      provider: 'opencode-go',
+      kind: 'error',
+      queriedAt: RG_USAGE_QUERIED_AT,
+      error: { code: 'no-entitlement', message: 'OpenCode Go is not available for this key' },
+    },
+  },
+  {
+    status: 429,
+    code: 'query-rate-limited',
+    entry: {
+      provider: 'opencode-go',
+      kind: 'error',
+      queriedAt: RG_USAGE_QUERIED_AT,
+      error: { code: 'query-rate-limited', message: 'usage query is rate-limited; retry later' },
+    },
+  },
+  {
+    status: null,
+    code: 'timeout',
+    entry: {
+      provider: 'opencode-go',
+      kind: 'error',
+      queriedAt: RG_USAGE_QUERIED_AT,
+      error: { code: 'timeout', message: 'usage query timed out' },
+    },
+  },
+])
+
+const RG_USAGE_UNCONFIGURED_ENTRIES = frozenFixture([
+  { provider: 'opencode-go', kind: 'unconfigured', reason: 'missing-profile' },
+  { provider: 'deepseek-account', kind: 'unconfigured', reason: 'missing-credentials' },
+])
+
+const RG_USAGE_UNSUPPORTED_ENTRY = frozenFixture({
+  provider: 'deepseek-account',
+  kind: 'unsupported',
+  reason: 'current-auth-not-queryable',
+})
+
+function assertNoUsageSecret(value, label = 'usage payload') {
+  const text = typeof value === 'string' ? value : JSON.stringify(value)
+  assert.equal(text.includes(RG_USAGE_SECRET_SENTINEL), false, `${label} 不得包含 usage secret sentinel`)
+  return value
+}
+
+function remainingPercentOfUsageWindow(window) {
+  return typeof window?.percent === 'number' && Number.isFinite(window.percent)
+    ? 100 - window.percent
+    : null
+}
+
+function validateUsageEntryFixture(entry) {
+  assert.ok(entry !== null && typeof entry === 'object' && !Array.isArray(entry), 'usage entry 必须是对象')
+  assert.ok(RG_USAGE_PROVIDER_IDS.includes(entry.provider), `不允许的 usage provider：${String(entry.provider)}`)
+  assert.ok(RG_USAGE_KINDS.includes(entry.kind), `未知 usage kind：${String(entry.kind)}`)
+  assert.deepEqual(
+    Object.keys(entry).sort(),
+    RG_USAGE_KIND_FIELDS[entry.kind],
+    `${entry.provider}/${entry.kind} 判别字段必须精确`,
+  )
+  if (entry.kind === 'usage-windows') {
+    assert.equal(typeof entry.queriedAt, 'string')
+    assert.equal(Number.isNaN(Date.parse(entry.queriedAt)), false, 'queriedAt 必须是可解析时间')
+    assert.ok(Array.isArray(entry.windows), 'windows 必须是数组')
+    assert.deepEqual(entry.windows.map((window) => window.window), [...RG_USAGE_WINDOW_IDS],
+      '窗口顺序必须严格为 rolling → weekly → monthly')
+    for (const window of entry.windows) {
+      assert.deepEqual(Object.keys(window).sort(), ['percent', 'resetsAt', 'status', 'window'],
+        '窗口字段必须精确')
+      assert.ok(RG_USAGE_WINDOW_STATUSES.includes(window.status), `窗口 status 非法：${String(window.status)}`)
+      assert.ok(window.percent === null
+        || (typeof window.percent === 'number' && Number.isFinite(window.percent) && window.percent >= 0 && window.percent <= 100),
+      `窗口 percent 非法：${String(window.percent)}`)
+      assert.ok(window.resetsAt === null
+        || (typeof window.resetsAt === 'string' && !Number.isNaN(Date.parse(window.resetsAt))),
+      `窗口 resetsAt 非法：${String(window.resetsAt)}`)
+    }
+  } else if (entry.kind === 'wallets') {
+    assert.equal(typeof entry.queriedAt, 'string')
+    assert.equal(Number.isNaN(Date.parse(entry.queriedAt)), false, 'queriedAt 必须是可解析时间')
+    assert.ok(Array.isArray(entry.wallets), 'wallets 必须是数组')
+    for (const wallet of entry.wallets) {
+      assert.deepEqual(Object.keys(wallet).sort(), ['balance', 'currency', 'wallet'], '钱包字段必须精确')
+      assert.ok(RG_USAGE_WALLET_KINDS.includes(wallet.wallet), `钱包类型非法：${String(wallet.wallet)}`)
+      assert.equal(typeof wallet.currency, 'string', 'currency 必须是字符串')
+      assert.ok(wallet.currency.length > 0, 'currency 不得为空')
+      assert.equal(typeof wallet.balance, 'string', 'balance 必须保持服务端字符串')
+      assert.ok(wallet.balance.length > 0, 'balance 不得为空')
+    }
+  } else if (entry.kind === 'unconfigured') {
+    assert.ok(RG_USAGE_UNCONFIGURED_REASONS.includes(entry.reason), `unconfigured reason 非法：${String(entry.reason)}`)
+  } else if (entry.kind === 'unsupported') {
+    assert.ok(RG_USAGE_UNSUPPORTED_REASONS.includes(entry.reason), `unsupported reason 非法：${String(entry.reason)}`)
+  } else if (entry.kind === 'error') {
+    assert.equal(typeof entry.queriedAt, 'string')
+    assert.equal(Number.isNaN(Date.parse(entry.queriedAt)), false, 'queriedAt 必须是可解析时间')
+    assert.deepEqual(Object.keys(entry.error).sort(), ['code', 'message'], 'error 只允许 code/message 安全字段')
+    assert.ok(RG_USAGE_ERROR_CODES.includes(entry.error.code), `安全错误 code 非法：${String(entry.error.code)}`)
+    assert.equal(typeof entry.error.message, 'string', 'error.message 必须是字符串')
+    assert.ok(entry.error.message.length > 0, 'error.message 不得为空')
+  }
+  return assertNoUsageSecret(entry, `usage entry ${entry.provider}/${entry.kind}`)
+}
+
+function validateUsagePayloadFixture(payload) {
+  assert.ok(payload !== null && typeof payload === 'object' && !Array.isArray(payload), 'usage payload 必须是对象')
+  assert.deepEqual(Object.keys(payload).sort(), ['providers', 'version'], 'usage payload 顶层字段必须精确')
+  assert.equal(payload.version, 1)
+  assert.ok(Array.isArray(payload.providers), 'providers 必须是数组')
+  let lastIndex = -1
+  for (const entry of payload.providers) {
+    validateUsageEntryFixture(entry)
+    const index = RG_USAGE_PROVIDER_IDS.indexOf(entry.provider)
+    assert.ok(index > lastIndex, `providers 顺序必须按 ${RG_USAGE_PROVIDER_IDS.join(' → ')} 且不得重复`)
+    lastIndex = index
+  }
+  return assertNoUsageSecret(payload, 'usage payload')
+}
+
+const contractFailures = []
+async function contractCase(label, fn) {
+  try {
+    await fn()
+    passed += 1
+    console.log(`ok - ${label}`)
+  } catch (error) {
+    contractFailures.push({ label, error })
+    console.log(`not ok - ${label}`)
+    console.log(`  ${String(error?.stack ?? error).split('\n').slice(0, 10).join('\n  ')}`)
+  }
+}
+
+ok('fixtures 1.1：目录事件名称表——5 类 Remote 事件 + connection/reset（ctx）', () => {
+  assert.deepEqual(RG_CATALOG_EVENT_NAMES, [
+    { event: 'llm/adapters-updated', transport: 'remote' },
+    { event: 'llm/models-updated', transport: 'remote' },
+    { event: 'settings/document-updated', transport: 'remote' },
+    { event: 'credentials/record-updated', transport: 'remote' },
+    { event: 'credentials/reference-updated', transport: 'remote' },
+    { event: 'connection/reset', transport: 'ctx' },
+  ])
+  assert.deepEqual(RG_CATALOG_REMOTE_EVENT_NAMES, [
+    'llm/adapters-updated', 'llm/models-updated', 'settings/document-updated',
+    'credentials/record-updated', 'credentials/reference-updated',
+  ])
+  for (const item of RG_CATALOG_EVENT_NAMES) assert.equal(Object.isFrozen(item), true)
+  assert.equal(Object.isFrozen(RG_CATALOG_EVENT_NAMES), true)
+})
+
+await okAsync('fixtures 1.1：目录成功/失败/partial 响应与 P+Q 部分快照可实际构造', async () => {
+  assert.equal(RG_CATALOG_PRIOR_SNAPSHOT.ok, true)
+  assert.deepEqual(RG_CATALOG_PRIOR_SNAPSHOT.value.groups.map((group) => group.id),
+    [RG_CATALOG_PROVIDER_P, RG_CATALOG_PROVIDER_Q])
+  assert.equal(RG_CATALOG_RESPONSE_A.value.groups[0].id, 'provider-a')
+  assert.equal(RG_CATALOG_RESPONSE_B.value.groups[0].models[0].id, 'b-model')
+
+  assert.equal(RG_CATALOG_ERROR_RESPONSE.ok, false)
+  assert.equal(RG_CATALOG_ERROR_RESPONSE.error.code, 'catalog-unavailable')
+  assert.equal(RG_CATALOG_WARM_ERROR_RESPONSE.error.code, 'catalog-warm-failure')
+  assert.equal(RG_CATALOG_COLD_ERROR_RESPONSE.error.code, 'catalog-cold-failure')
+
+  const partial = RG_CATALOG_PARTIAL_SNAPSHOT
+  assert.equal(partial.ok, true)
+  assert.deepEqual(partial.value.groups.map((group) => group.id), [RG_CATALOG_PROVIDER_Q])
+  assert.equal(partial.value.groups[0].models[0].id, 'q-new')
+  assert.deepEqual(partial.value.failures.map((failure) => failure.id), [RG_CATALOG_PROVIDER_P])
+  assert.equal(partial.value.failures.length > 0, true, 'partial 由 failures 非空可构造')
+  assert.deepEqual(partial.value.default, { provider: RG_CATALOG_PROVIDER_Q, model: 'q-new' })
+
+  const copy = cloneFixture(RG_CATALOG_PARTIAL_SNAPSHOT)
+  copy.value.failures.length = 0
+  assert.equal(RG_CATALOG_PARTIAL_SNAPSHOT.value.failures.length, 1, 'cloneFixture 必须与模板解耦')
+  assert.equal(Object.isFrozen(RG_CATALOG_PARTIAL_SNAPSHOT), true)
+})
+
+await okAsync('fixtures 1.1：deferred 目录 A/B 可控乱序结算，失败与超时响应可构造', async () => {
+  const { ctx, calls, pending } = makeDeferredCatalogCtx()
+  const order = []
+  const promiseA = ctx.remote.models.catalog()
+  const promiseB = ctx.remote.models.catalog()
+  assert.equal(pending.length, 2)
+  assert.deepEqual(calls, ['models/catalog', 'models/catalog'])
+  const settledA = promiseA.then((value) => { order.push('A'); return value })
+  const settledB = promiseB.then((value) => { order.push('B'); return value })
+  pending[1].resolve(cloneFixture(RG_CATALOG_RESPONSE_B))
+  const resultB = await settledB
+  pending[0].resolve(cloneFixture(RG_CATALOG_RESPONSE_A))
+  const resultA = await settledA
+  await flushMicrotasks()
+  assert.deepEqual(order, ['B', 'A'], 'deferred 结算次序必须为 B→A 乱序')
+  assert.deepEqual(resultA, RG_CATALOG_RESPONSE_A)
+  assert.deepEqual(resultB, RG_CATALOG_RESPONSE_B)
+
+  const failure = makeDeferredCatalogCtx()
+  const failed = failure.ctx.remote.models.catalog()
+  const failureError = Object.assign(new Error('catalog timeout'), { code: 'timeout' })
+  failure.pending[0].reject(failureError)
+  await assert.rejects(failed, (error) => error === failureError && error.code === 'timeout')
+  assert.equal(failure.calls.length, 1)
+})
+
+await okAsync('fixtures 1.1：usage success tagged union——provider 顺序、窗口顺序与钱包字符串', async () => {
+  validateUsagePayloadFixture(RG_USAGE_SUCCESS_PAYLOAD)
+  const providers = RG_USAGE_SUCCESS_PAYLOAD.providers
+  assert.deepEqual(providers.map((entry) => entry.provider), ['opencode-go', 'deepseek-account'])
+  assert.deepEqual(providers.map((entry) => entry.kind), ['usage-windows', 'wallets'])
+  assert.deepEqual(providers[0], RG_USAGE_WINDOW_ENTRY, '成功 payload 的 usage-windows 必须与共享窗口 fixture 一致')
+  assert.deepEqual(providers[0].windows.map((window) => window.window), ['rolling', 'weekly', 'monthly'])
+  assert.deepEqual(providers[0].windows.map((window) => window.status), ['ok', 'rate-limited', 'ok'])
+  assert.deepEqual(providers[0].windows.map((window) => window.resetsAt), [
+    '2026-11-21T15:00:00.000Z', '2026-11-23T00:00:00.000Z', '2026-12-01T00:00:00.000Z',
+  ])
+  assert.deepEqual(providers[1].wallets, RG_DEEPSEEK_WALLETS)
+  for (const wallet of providers[1].wallets) {
+    assert.equal(typeof wallet.currency, 'string')
+    assert.equal(typeof wallet.balance, 'string')
+  }
+  assert.equal(assertNoUsageSecret(RG_USAGE_SUCCESS_PAYLOAD) === RG_USAGE_SUCCESS_PAYLOAD, true)
+})
+
+await okAsync('fixtures 1.1：usage 401/403/429/timeout、unconfigured/unsupported 与 secret 安全扫描', async () => {
+  assert.deepEqual(RG_USAGE_ERROR_CASES.map((item) => [item.status, item.code]), [
+    [401, 'invalid-key'],
+    [403, 'no-entitlement'],
+    [429, 'query-rate-limited'],
+    [null, 'timeout'],
+  ])
+  for (const item of RG_USAGE_ERROR_CASES) {
+    validateUsagePayloadFixture({ version: 1, providers: [item.entry] })
+    assert.equal(item.entry.kind, 'error')
+    assert.equal(item.entry.error.code, item.code)
+  }
+  for (const entry of RG_USAGE_UNCONFIGURED_ENTRIES) {
+    validateUsagePayloadFixture({ version: 1, providers: [entry] })
+    assert.equal(entry.kind, 'unconfigured')
+  }
+  validateUsagePayloadFixture({ version: 1, providers: [RG_USAGE_UNSUPPORTED_ENTRY] })
+  assert.equal(RG_USAGE_UNSUPPORTED_ENTRY.reason, 'current-auth-not-queryable')
+
+  const errorThenSuccess = validateUsagePayloadFixture({
+    version: 1,
+    providers: [RG_USAGE_ERROR_CASES[0].entry, RG_USAGE_WALLET_ENTRY],
+  })
+  assert.deepEqual(errorThenSuccess.providers.map((entry) => entry.kind), ['error', 'wallets'])
+
+  const queryRateLimited = RG_USAGE_ERROR_CASES[2]
+  const windowRateLimited = RG_USAGE_WINDOW_ENTRY.windows[1]
+  assert.equal(queryRateLimited.entry.kind, 'error')
+  assert.equal(queryRateLimited.code, 'query-rate-limited')
+  assert.equal(RG_USAGE_WINDOW_ENTRY.kind, 'usage-windows')
+  assert.equal(windowRateLimited.status, 'rate-limited')
+  assert.notEqual(queryRateLimited.code, windowRateLimited.status)
+
+  assert.throws(() => assertNoUsageSecret({ error: { code: 'timeout', message: RG_USAGE_SECRET_SENTINEL } }),
+    /secret/i, 'secret 扫描必须有证伪力')
+  assert.throws(() => validateUsagePayloadFixture({
+    version: 1,
+    providers: [{ ...RG_USAGE_ERROR_CASES[0].entry, error: { code: 'invalid-key', message: RG_USAGE_SECRET_SENTINEL } }],
+  }), /secret/i)
+})
+
+await okAsync('fixtures 1.1：OpenCode 文档响应——已用/剩余/重置/窗口 rate-limited 可区分', async () => {
+  const raw = RG_OPENCODE_USAGE_DOC_RESPONSE.usage
+  assert.deepEqual(Object.keys(raw), ['rolling', 'weekly', 'monthly'])
+  for (const [index, window] of RG_OPENCODE_WINDOWS.entries()) {
+    assert.equal(window.window, RG_USAGE_WINDOW_IDS[index])
+    assert.equal(window.status, raw[window.window].status)
+    assert.equal(window.percent, raw[window.window].percent)
+    assert.equal(window.resetsAt, raw[window.window].resetsAt)
+  }
+  assert.deepEqual(RG_OPENCODE_WINDOWS.map((window) => window.percent), [30, 100, 50])
+  assert.deepEqual(RG_OPENCODE_WINDOWS.map((window) => remainingPercentOfUsageWindow(window)), [70, 0, 50])
+  assert.equal(RG_OPENCODE_WINDOWS[0].percent !== remainingPercentOfUsageWindow(RG_OPENCODE_WINDOWS[0]), true,
+    '30% 已用与 70% 剩余必须可区分')
+  assert.equal(RG_OPENCODE_WINDOWS[1].status, 'rate-limited')
+  assert.equal(remainingPercentOfUsageWindow({ percent: null }), null)
+  assert.equal(remainingPercentOfUsageWindow({}), null)
+  assert.equal(remainingPercentOfUsageWindow({ percent: '30' }), null)
+})
+
+await okAsync('fixtures 1.1：DeepSeek 多币种钱包——钱包类型/币种/金额字符串逐字保留', async () => {
+  validateUsagePayloadFixture({ version: 1, providers: [RG_USAGE_WALLET_ENTRY] })
+  const raw = RG_DEEPSEEK_BALANCE_FIXTURE
+  assert.equal(raw.status, 'ready')
+  assert.deepEqual(raw.value.map((wallet) => [wallet.currency, wallet.balance]), [
+    ['CNY', '500.0000'],
+    ['USD', '12345678901234567890.12345678901234567890'],
+  ])
+  assert.deepEqual(raw.bonusWallets.map((wallet) => [wallet.currency, wallet.balance]), [
+    ['CNY', '12.3400'],
+    ['USD', '0E-16'],
+  ])
+  assert.deepEqual(RG_USAGE_WALLET_ENTRY.wallets.map((wallet) => wallet.wallet), [
+    'recharge', 'recharge', 'bonus', 'bonus',
+  ])
+  assert.deepEqual(RG_USAGE_WALLET_ENTRY.wallets.map((wallet) => wallet.currency), ['CNY', 'USD', 'CNY', 'USD'])
+  assert.deepEqual(RG_USAGE_WALLET_ENTRY.wallets.map((wallet) => wallet.balance), [
+    '500.0000', '12345678901234567890.12345678901234567890', '12.3400', '0E-16',
+  ])
+  for (const wallet of RG_USAGE_WALLET_ENTRY.wallets) assert.equal(typeof wallet.balance, 'string')
+  assert.ok(JSON.stringify(RG_USAGE_WALLET_ENTRY).includes('"500.0000"'), '尾零必须按字符串原样保留')
+  assert.ok(JSON.stringify(RG_USAGE_WALLET_ENTRY).includes('"0E-16"'), '指数写法不得被数值化')
+
+  const extra = validateUsagePayloadFixture({
+    version: 1,
+    providers: [{
+      provider: 'deepseek-account',
+      kind: 'wallets',
+      queriedAt: RG_USAGE_QUERIED_AT,
+      wallets: [RG_DEEPSEEK_EXTRA_CURRENCY_WALLET],
+    }],
+  })
+  assert.deepEqual(extra.providers[0].wallets, [
+    { wallet: 'recharge', currency: 'EUR', balance: '1234.5600' },
+  ])
+  assert.deepEqual(RG_DEEPSEEK_BALANCE_EXTRA_CURRENCY.value, [{ currency: 'EUR', balance: '1234.5600' }])
+})
+
 ok('controller: 投影初始态——available/writable 取自 scope、rows=生效值 7 行、dirty:false、basePresent、catalog 懒加载（v0.3/AC-20）', () => {
   const section = SECTION_ALL()
   const scope = makeFakeScope({ value: section, base: SECTION_ALL(), user: undefined })
@@ -4579,7 +5171,10 @@ ok('controller: 投影初始态——available/writable 取自 scope、rows=生�
   assert.equal(proj.basePresent, true)
   // v0.5+：接管位必须被投影出来——卡片据此决定是否显示「尚未接管」说明
   assert.equal(proj.takeover, false, 'snapshot.value 无 enabled → 未接管（生效表来自 jsonc/内置表）')
-  assert.equal(proj.catalog.status, 'idle')
+  // 2.1 新契约：初始无 last-good 统一为 stale（旧状态词 idle 废弃）；零预取语义不变。
+  assert.equal(proj.catalog.status, 'stale')
+  assert.equal(proj.catalog.error, null)
+  assert.deepEqual(proj.catalog.staleProviders, [])
   assert.deepEqual(proj.catalog.groups, [])
   assert.equal(proj.catalog.partial, false)
   assert.equal(ctx.calls.length, 0, '未订阅（卡片未展开）前不得拉取模型目录')
@@ -4741,11 +5336,13 @@ await okAsync('controller: catalog 懒加载 + 合并——ready/partial、已�
   const scope = makeFakeScope({ value: section, base: SECTION_ALL(), user: undefined })
   const ctx = makeFakeClientCtx({ ok: true, value: {
     groups: [{ id: 'kimi-coding', name: 'Kimi Coding', models: [{ id: 'k3', name: 'K3' }] }],
-    failures: ['provider x 超时'],
+    // 2.1 迁移：failures 按真实 models.catalog 契约使用 {id,name,message}，不再是旧字符串示例。
+    failures: [{ id: 'ghost-provider', name: 'Ghost', message: 'provider x 超时' }],
   } })
   const controller = new RolegroupCardController(scope, ctx)
   const face = controller.inject()
-  assert.equal(face.hooks.rolegroupCard.getSnapshot().catalog.status, 'idle')
+  // 2.1 新契约：初始 stale（旧 idle 废弃）；zero-prefetch 回归仍由下一行锁定。
+  assert.equal(face.hooks.rolegroupCard.getSnapshot().catalog.status, 'stale')
   assert.equal(ctx.calls.length, 0, '订阅前（卡片未展开）不得拉取')
   const notices = []
   const unsubscribe = face.hooks.rolegroupCard.subscribe(() => notices.push(1))
@@ -4753,14 +5350,1305 @@ await okAsync('controller: catalog 懒加载 + 合并——ready/partial、已�
   await flushMicrotasks()
   assert.deepEqual(ctx.calls, ['models/catalog'], '卡片展开（首次订阅）后必须且只能调用 models/catalog')
   const proj = face.hooks.rolegroupCard.getSnapshot()
-  assert.equal(proj.catalog.status, 'ready')
+  // 2.1 新契约：成功快照为 fresh；partial（failures 非空）仍是成功快照并保留防回归。
+  assert.equal(proj.catalog.status, 'fresh')
   assert.equal(proj.catalog.partial, true, 'failures 非空必须 partial 警示（不阻断）')
+  assert.deepEqual(proj.catalog.staleProviders, ['ghost-provider'])
   const kimi = proj.catalog.groups.find((g) => g.id === 'kimi-coding')
   assert.ok(kimi.models.some((m) => m.id === 'k3' && m.available === true), '目录内路由必须标 available:true')
   const qwen = proj.catalog.groups.find((g) => g.id === 'qwen-token-plan-cn')
   assert.ok(qwen, '已存 provider 不在目录时必须保留该组（不静默丢配置）')
   assert.ok(qwen.models.some((m) => m.id === 'qwen4-max' && m.available === false), JSON.stringify(qwen))
   assert.ok(notices.length >= 1, '投影变化必须通知订阅者')
+})
+
+// --- refresh-model-catalog-and-add-balances / 1.2：目录新契约失败断言（对旧实现验红，保留至 2.x 实现） ---
+// 事件桥与测试统一通过 controller.invalidateCatalog() 通知目录失效：同步推进 catalogInvalidation、
+// 标记 stale，并在可见时以微任务合并启动刷新（design D2/D3）。投影 catalog 暴露：
+//   { status: fresh|stale|refreshing|error, groups, partial, error: null|{kind,code}, staleProviders: string[] }
+
+async function makeFreshCatalogControllerForContract(snapshot = RG_CATALOG_PRIOR_SNAPSHOT) {
+  const scope = makeFakeScope({ value: SECTION_ALL(), base: SECTION_ALL(), user: undefined })
+  const { ctx, calls, pending } = makeDeferredCatalogCtx()
+  const controller = new RolegroupCardController(scope, ctx)
+  const face = controller.inject()
+  const unsubscribe = face.hooks.rolegroupCard.subscribe(() => {})
+  await flushMicrotasks()
+  assert.equal(pending.length, 1, '首次订阅应发起一次目录请求')
+  pending[0].resolve(cloneFixture(snapshot))
+  await flushMicrotasks()
+  return { scope, ctx, calls, pending, controller, face, unsubscribe }
+}
+
+await contractCase('catalog 1.2a：初始 stale 不预取；首订阅懒加载 refreshing → fresh，last-good 与投影字段完整', async () => {
+  const scope = makeFakeScope({ value: SECTION_ALL(), base: SECTION_ALL(), user: undefined })
+  const { ctx, calls, pending } = makeDeferredCatalogCtx()
+  const controller = new RolegroupCardController(scope, ctx)
+  let unsubscribe
+  try {
+    assert.equal(controller.catalogStatus, 'stale')
+    assert.equal(controller.lastGoodCatalog, null)
+    assert.equal(controller.catalogVisible, false)
+    assert.equal(controller.catalogError, null)
+    assert.equal(controller.catalogInvalidation, 0)
+    const face = controller.inject()
+    let proj = face.hooks.rolegroupCard.getSnapshot()
+    assert.equal(proj.catalog.status, 'stale')
+    assert.deepEqual(proj.catalog.groups, [])
+    assert.deepEqual(proj.catalog.error, null)
+    assert.deepEqual(proj.catalog.staleProviders, [])
+    assert.deepEqual(calls, [], '首次订阅前不得预取目录')
+
+    const notices = []
+    unsubscribe = face.hooks.rolegroupCard.subscribe(() => notices.push(1))
+    assert.equal(controller.catalogVisible, true)
+    await flushMicrotasks()
+    assert.deepEqual(calls, ['models/catalog'])
+    assert.equal(pending.length, 1)
+    assert.equal(controller.catalogStatus, 'refreshing')
+    proj = face.hooks.rolegroupCard.getSnapshot()
+    assert.equal(proj.catalog.status, 'refreshing')
+    assert.deepEqual(proj.catalog.groups, [])
+
+    pending[0].resolve(cloneFixture(RG_CATALOG_PRIOR_SNAPSHOT))
+    await flushMicrotasks()
+    assert.equal(controller.catalogStatus, 'fresh')
+    assert.equal(controller.catalogError, null)
+    assert.equal(controller.catalogGeneration, 1)
+    assert.equal(controller.catalogInvalidation, 0)
+    const lastGood = controller.lastGoodCatalog
+    assert.ok(lastGood !== null && typeof lastGood === 'object')
+    assert.deepEqual(Object.keys(lastGood).sort(), ['default', 'failures', 'groups', 'partial', 'updatedAt'])
+    assert.deepEqual(lastGood.groups, RG_CATALOG_PRIOR_SNAPSHOT.value.groups)
+    assert.deepEqual(lastGood.default, RG_CATALOG_PRIOR_SNAPSHOT.value.default)
+    assert.deepEqual(lastGood.failures, [])
+    assert.equal(lastGood.partial, false)
+    assert.equal(typeof lastGood.updatedAt, 'string')
+    assert.equal(Number.isNaN(Date.parse(lastGood.updatedAt)), false, 'updatedAt 必须是可解析时间')
+    assert.equal(Object.isFrozen(lastGood), true, 'last-good 目录快照必须不可变')
+
+    proj = face.hooks.rolegroupCard.getSnapshot()
+    assert.equal(proj.catalog.status, 'fresh')
+    assert.equal(proj.catalog.partial, false)
+    assert.deepEqual(proj.catalog.error, null)
+    assert.deepEqual(proj.catalog.staleProviders, [])
+    const qwen = proj.catalog.groups.find((group) => group.id === RG_CATALOG_PROVIDER_Q)
+    assert.ok(qwen, 'fresh 投影必须含快照内 provider')
+    assert.ok(qwen.models.some((model) => model.id === 'q-old' && model.available === true))
+    assert.ok(notices.length >= 1)
+  } finally {
+    unsubscribe?.()
+    controller.dispose()
+  }
+})
+
+await contractCase('catalog 1.2b：SWR——刷新中保留旧 groups，成功新快照整体替换并清除 stale', async () => {
+  const setup = await makeFreshCatalogControllerForContract()
+  const { controller, face, pending } = setup
+  try {
+    assert.equal(controller.catalogStatus, 'fresh')
+    const refreshPromise = controller.retryCatalog()
+    await flushMicrotasks()
+    assert.equal(pending.length, 2, '手动刷新必须发起新请求')
+    assert.equal(controller.catalogStatus, 'refreshing')
+    let proj = face.hooks.rolegroupCard.getSnapshot()
+    assert.equal(proj.catalog.status, 'refreshing')
+    const pDuring = proj.catalog.groups.find((group) => group.id === RG_CATALOG_PROVIDER_P)
+    const qDuring = proj.catalog.groups.find((group) => group.id === RG_CATALOG_PROVIDER_Q)
+    assert.ok(pDuring, '刷新中旧 provider P 仍须可见')
+    assert.deepEqual(pDuring.models.map((model) => model.id), ['p-old'])
+    assert.ok(qDuring, '刷新中旧 provider Q 仍须可见')
+    assert.deepEqual(qDuring.models.map((model) => model.id), ['q-old'])
+    assert.deepEqual(controller.lastGoodCatalog.groups, RG_CATALOG_PRIOR_SNAPSHOT.value.groups)
+
+    pending[1].resolve(cloneFixture(RG_CATALOG_RESPONSE_B))
+    await refreshPromise
+    await flushMicrotasks()
+    assert.equal(controller.catalogStatus, 'fresh')
+    assert.equal(controller.catalogError, null)
+    assert.deepEqual(controller.lastGoodCatalog.groups, RG_CATALOG_RESPONSE_B.value.groups)
+    assert.deepEqual(controller.lastGoodCatalog.default, RG_CATALOG_RESPONSE_B.value.default)
+    assert.equal(controller.lastGoodCatalog.partial, false)
+    proj = face.hooks.rolegroupCard.getSnapshot()
+    assert.equal(proj.catalog.status, 'fresh')
+    assert.equal(proj.catalog.partial, false)
+    assert.equal(proj.catalog.groups.some((group) => group.id === RG_CATALOG_PROVIDER_P), false,
+      '新快照必须替换旧目录，不得留旧 provider P')
+    assert.equal(proj.catalog.groups.some((group) => group.id === RG_CATALOG_PROVIDER_Q), false,
+      '新快照必须替换旧目录，不得留旧 provider Q')
+    const b = proj.catalog.groups.find((group) => group.id === 'provider-b')
+    assert.ok(b, '新快照 provider B 必须可见')
+    assert.ok(b.models.some((model) => model.id === 'b-model' && model.available === true))
+  } finally {
+    setup.unsubscribe()
+    controller.dispose()
+  }
+})
+
+await contractCase('catalog 1.2c：暖失败——保留旧 last-good，error.kind=warm 且标可能过期', async () => {
+  const setup = await makeFreshCatalogControllerForContract()
+  const { controller, face, pending } = setup
+  try {
+    const refreshPromise = controller.retryCatalog()
+    await flushMicrotasks()
+    assert.equal(pending.length, 2)
+    pending[1].resolve(cloneFixture(RG_CATALOG_WARM_ERROR_RESPONSE))
+    await refreshPromise
+    await flushMicrotasks()
+    assert.equal(controller.catalogStatus, 'error')
+    assert.deepEqual(controller.catalogError, { kind: 'warm', code: 'catalog-warm-failure' })
+    assert.deepEqual(controller.lastGoodCatalog.groups, RG_CATALOG_PRIOR_SNAPSHOT.value.groups,
+      '暖失败不得清空 last-good')
+    const proj = face.hooks.rolegroupCard.getSnapshot()
+    assert.equal(proj.catalog.status, 'error')
+    assert.deepEqual(proj.catalog.error, { kind: 'warm', code: 'catalog-warm-failure' })
+    const p = proj.catalog.groups.find((group) => group.id === RG_CATALOG_PROVIDER_P)
+    assert.ok(p, '暖失败旧 provider P 仍应展示')
+    assert.deepEqual(p.models.map((model) => model.id), ['p-old'])
+    const q = proj.catalog.groups.find((group) => group.id === RG_CATALOG_PROVIDER_Q)
+    assert.ok(q, '暖失败旧 provider Q 仍应展示')
+    assert.deepEqual(q.models.map((model) => model.id), ['q-old'])
+  } finally {
+    setup.unsubscribe()
+    controller.dispose()
+  }
+})
+
+await contractCase('catalog 1.2d：冷失败——error.kind=cold、last-good 为空且不伪造 fresh 空目录（含 reject 错误码）', async () => {
+  const first = { ctx: makeDeferredCatalogCtx() }
+  const scope = makeFakeScope({ value: SECTION_ALL(), base: SECTION_ALL(), user: undefined })
+  const controller = new RolegroupCardController(scope, first.ctx.ctx)
+  let unsubscribe
+  try {
+    const face = controller.inject()
+    unsubscribe = face.hooks.rolegroupCard.subscribe(() => {})
+    await flushMicrotasks()
+    assert.equal(first.ctx.pending.length, 1)
+    first.ctx.pending[0].resolve(cloneFixture(RG_CATALOG_COLD_ERROR_RESPONSE))
+    await flushMicrotasks()
+    assert.equal(controller.catalogStatus, 'error')
+    assert.equal(controller.lastGoodCatalog, null)
+    assert.deepEqual(controller.catalogError, { kind: 'cold', code: 'catalog-cold-failure' })
+    const proj = face.hooks.rolegroupCard.getSnapshot()
+    assert.equal(proj.catalog.status, 'error')
+    assert.deepEqual(proj.catalog.error, { kind: 'cold', code: 'catalog-cold-failure' })
+    assert.deepEqual(proj.catalog.groups, [], '冷失败不得伪造成功空目录')
+  } finally {
+    unsubscribe?.()
+    controller.dispose()
+  }
+
+  const secondDeferred = makeDeferredCatalogCtx()
+  const thrown = new RolegroupCardController(
+    makeFakeScope({ value: SECTION_ALL(), base: SECTION_ALL(), user: undefined }),
+    secondDeferred.ctx,
+  )
+  let unsubscribeSecond
+  try {
+    const face = thrown.inject()
+    unsubscribeSecond = face.hooks.rolegroupCard.subscribe(() => {})
+    await flushMicrotasks()
+    assert.equal(secondDeferred.pending.length, 1)
+    secondDeferred.pending[0].reject(Object.assign(new Error('catalog network down'), { code: 'network' }))
+    await flushMicrotasks()
+    assert.equal(thrown.catalogStatus, 'error')
+    assert.equal(thrown.lastGoodCatalog, null)
+    assert.deepEqual(thrown.catalogError, { kind: 'cold', code: 'network' })
+  } finally {
+    unsubscribeSecond?.()
+    thrown.dispose()
+  }
+})
+
+await contractCase('catalog 1.2e：latest-wins——B 后发先成功，A 晚到成功不得覆盖 B', async () => {
+  const ctxBundle = makeDeferredCatalogCtx()
+  const controller = new RolegroupCardController(
+    makeFakeScope({ value: SECTION_ALL(), base: SECTION_ALL(), user: undefined }),
+    ctxBundle.ctx,
+  )
+  let unsubscribe
+  try {
+    const face = controller.inject()
+    unsubscribe = face.hooks.rolegroupCard.subscribe(() => {})
+    await flushMicrotasks()
+    assert.equal(ctxBundle.pending.length, 1, '首轮请求 A 应在飞')
+    const manual = controller.retryCatalog()
+    await flushMicrotasks()
+    assert.equal(ctxBundle.pending.length, 2, 'A 在飞时手动刷新仍须发起 B')
+    ctxBundle.pending[1].resolve(cloneFixture(RG_CATALOG_RESPONSE_B))
+    await manual
+    await flushMicrotasks()
+    assert.equal(controller.catalogStatus, 'fresh')
+    assert.deepEqual(controller.lastGoodCatalog.groups, RG_CATALOG_RESPONSE_B.value.groups)
+    ctxBundle.pending[0].resolve(cloneFixture(RG_CATALOG_RESPONSE_A))
+    await flushMicrotasks()
+    assert.equal(controller.catalogStatus, 'fresh')
+    assert.deepEqual(controller.lastGoodCatalog.groups, RG_CATALOG_RESPONSE_B.value.groups,
+      'A 晚到成功不得覆盖 B 的 last-good')
+    const proj = face.hooks.rolegroupCard.getSnapshot()
+    assert.ok(proj.catalog.groups.some((group) => group.id === 'provider-b' && group.models.some((model) => model.id === 'b-model')),
+      'B 的目录必须保留')
+    assert.equal(proj.catalog.groups.some((group) => group.id === 'provider-a'), false,
+      'A 的目录不得进入投影')
+  } finally {
+    unsubscribe?.()
+    controller.dispose()
+  }
+})
+
+await contractCase('catalog 1.2f：latest-wins——A 晚到失败不得污染 B 的 fresh 状态与目录', async () => {
+  const ctxBundle = makeDeferredCatalogCtx()
+  const controller = new RolegroupCardController(
+    makeFakeScope({ value: SECTION_ALL(), base: SECTION_ALL(), user: undefined }),
+    ctxBundle.ctx,
+  )
+  let unsubscribe
+  try {
+    const face = controller.inject()
+    unsubscribe = face.hooks.rolegroupCard.subscribe(() => {})
+    await flushMicrotasks()
+    assert.equal(ctxBundle.pending.length, 1)
+    const manual = controller.retryCatalog()
+    await flushMicrotasks()
+    assert.equal(ctxBundle.pending.length, 2)
+    ctxBundle.pending[1].resolve(cloneFixture(RG_CATALOG_RESPONSE_B))
+    await manual
+    await flushMicrotasks()
+    assert.equal(controller.catalogStatus, 'fresh')
+    ctxBundle.pending[0].resolve(cloneFixture(RG_CATALOG_WARM_ERROR_RESPONSE))
+    await flushMicrotasks()
+    assert.equal(controller.catalogStatus, 'fresh')
+    assert.equal(controller.catalogError, null)
+    assert.deepEqual(controller.lastGoodCatalog.groups, RG_CATALOG_RESPONSE_B.value.groups)
+    const proj = face.hooks.rolegroupCard.getSnapshot()
+    assert.equal(proj.catalog.status, 'fresh')
+    assert.equal(proj.catalog.error, null)
+    assert.deepEqual(proj.catalog.staleProviders, [])
+    assert.ok(proj.catalog.groups.some((group) => group.id === 'provider-b'))
+    assert.deepEqual(ctxBundle.calls, ['models/catalog', 'models/catalog'], '迟到的 A 不得触发额外请求')
+  } finally {
+    unsubscribe?.()
+    controller.dispose()
+  }
+})
+
+await contractCase('catalog 1.2g：在飞失效不丢失——标记 stale、启动尾随请求，旧 A 不转 fresh，尾随 B 才接受为 fresh', async () => {
+  const setup = await makeFreshCatalogControllerForContract()
+  const { controller, face, pending } = setup
+  try {
+    const refreshPromise = controller.retryCatalog()
+    await flushMicrotasks()
+    assert.equal(pending.length, 2)
+    const before = controller.catalogInvalidation
+    controller.invalidateCatalog()
+    assert.equal(controller.catalogInvalidation, before + 1)
+    assert.equal(controller.catalogStatus, 'stale')
+    assert.equal(pending.length, 2, '失效在微任务中合并调度，不得同步多发 RPC')
+    await flushMicrotasks()
+    assert.equal(pending.length, 3, '在飞期间的失效必须产生尾随刷新请求')
+
+    pending[1].resolve(cloneFixture(RG_CATALOG_RESPONSE_A))
+    await flushMicrotasks()
+    assert.notEqual(controller.catalogStatus, 'fresh', '失效前发出的 A 不得把目录停在 fresh')
+    assert.deepEqual(controller.lastGoodCatalog.groups, RG_CATALOG_PRIOR_SNAPSHOT.value.groups,
+      'A 属于旧 generation，不得覆盖 last-good')
+    let proj = face.hooks.rolegroupCard.getSnapshot()
+    assert.equal(proj.catalog.groups.some((group) => group.id === 'provider-a'), false)
+
+    pending[2].resolve(cloneFixture(RG_CATALOG_RESPONSE_B))
+    await flushMicrotasks()
+    assert.equal(controller.catalogStatus, 'fresh')
+    assert.equal(controller.catalogError, null)
+    assert.deepEqual(controller.lastGoodCatalog.groups, RG_CATALOG_RESPONSE_B.value.groups)
+    proj = face.hooks.rolegroupCard.getSnapshot()
+    assert.equal(proj.catalog.status, 'fresh')
+    assert.ok(proj.catalog.groups.some((group) => group.id === 'provider-b' && group.models.some((model) => model.id === 'b-model')))
+    assert.equal(pending.length, 3, '单次失效只能产生一个尾随请求')
+    void refreshPromise
+  } finally {
+    setup.unsubscribe()
+    controller.dispose()
+  }
+})
+
+await contractCase('catalog: 隐藏期失效且旧请求在飞，重进必须调度尾随；旧请求成功/失败均不得卡 stale', async () => {
+  for (const oldOutcome of ['success', 'failure']) {
+    const setup = await makeFreshCatalogControllerForContract()
+    const { controller, face, pending } = setup
+    let unsubscribe = setup.unsubscribe
+    try {
+      const oldRequest = controller.retryCatalog()
+      assert.equal(pending.length, 2)
+      unsubscribe() // 旧请求仍在飞时隐藏
+      unsubscribe = () => {}
+      controller.invalidateCatalog() // 隐藏期只记 invalidation，不发 RPC
+      await flushMicrotasks()
+      assert.equal(pending.length, 2, `${oldOutcome}: 隐藏期不得新增请求`)
+      assert.equal(controller.catalogStatus, 'stale')
+
+      unsubscribe = face.hooks.rolegroupCard.subscribe(() => {})
+      assert.equal(pending.length, 2, `${oldOutcome}: 重进先在 microtask 合并尾随`)
+      if (oldOutcome === 'success') pending[1].resolve(cloneFixture(RG_CATALOG_RESPONSE_A))
+      else pending[1].reject(Object.assign(new Error('old request failed'), { code: 'offline-old-failure' }))
+      await oldRequest
+      await flushMicrotasks()
+      assert.equal(pending.length, 3, `${oldOutcome}: 重进后必须产生恰好一个尾随请求`)
+
+      pending[2].resolve(cloneFixture(RG_CATALOG_RESPONSE_B))
+      await flushMicrotasks()
+      assert.equal(controller.catalogStatus, 'fresh', `${oldOutcome}: 尾随成功后才能恢复 fresh`)
+      assert.deepEqual(controller.lastGoodCatalog.groups, RG_CATALOG_RESPONSE_B.value.groups)
+      assert.equal(pending.length, 3, `${oldOutcome}: 不得重复追加尾随`)
+    } finally {
+      unsubscribe()
+      controller.dispose()
+    }
+  }
+})
+
+await contractCase('catalog 1.2h：修订 partial 语义——P 失败整体仍 fresh，Q 新快照，P 保留旧信息且仅 P 标可能过期、不入确认未注册', async () => {
+  const setup = await makeFreshCatalogControllerForContract()
+  const { controller, face, pending } = setup
+  try {
+    const refreshPromise = controller.retryCatalog()
+    await flushMicrotasks()
+    assert.equal(pending.length, 2)
+    pending[1].resolve(cloneFixture(RG_CATALOG_PARTIAL_SNAPSHOT))
+    await refreshPromise
+    await flushMicrotasks()
+    assert.equal(controller.catalogStatus, 'fresh', 'P 查询失败时整体刷新仍可完成并脱离 stale')
+    assert.equal(controller.catalogError, null)
+    assert.equal(controller.lastGoodCatalog.partial, true)
+    assert.deepEqual(controller.lastGoodCatalog.failures, RG_CATALOG_PARTIAL_SNAPSHOT.value.failures)
+    assert.deepEqual(controller.lastGoodCatalog.default, { provider: RG_CATALOG_PROVIDER_Q, model: 'q-new' })
+    const qInLastGood = controller.lastGoodCatalog.groups.find((group) => group.id === RG_CATALOG_PROVIDER_Q)
+    assert.ok(qInLastGood, 'Q 必须来自新快照')
+    assert.deepEqual(qInLastGood.models.map((model) => model.id), ['q-new'])
+
+    const proj = face.hooks.rolegroupCard.getSnapshot()
+    assert.equal(proj.catalog.status, 'fresh')
+    assert.equal(proj.catalog.partial, true)
+    assert.equal(proj.catalog.error, null)
+    assert.deepEqual(proj.catalog.staleProviders, [RG_CATALOG_PROVIDER_P],
+      '仅失败的 provider P 标可能过期')
+    const q = proj.catalog.groups.find((group) => group.id === RG_CATALOG_PROVIDER_Q)
+    assert.ok(q, 'Q 新快照必须在投影中')
+    assert.deepEqual(q.models.map((model) => model.id), ['q-new'])
+    assert.ok(q.models.every((model) => model.available === true))
+    const p = proj.catalog.groups.find((group) => group.id === RG_CATALOG_PROVIDER_P)
+    assert.ok(p, 'P 的旧信息必须保留')
+    assert.deepEqual(p.models.map((model) => model.id), ['p-old'], 'P 保留自身旧模型而非新快照')
+    assert.equal(proj.catalog.groups.some((group) => group.id === RG_CATALOG_PROVIDER_Q
+      && group.models.some((model) => model.id === 'q-old')), false, 'Q 的旧模型应被新快照替换')
+
+    const gaps = controller.routeGapsOf([
+      { toolName: 'role-p', provider: RG_CATALOG_PROVIDER_P, model: 'p-old' },
+      { toolName: 'role-q', provider: RG_CATALOG_PROVIDER_Q, model: 'q-new' },
+      { toolName: 'role-r', provider: RG_CATALOG_PROVIDER_R, model: 'r-old' },
+    ])
+    assert.deepEqual(gaps, [{ toolName: 'role-r', provider: RG_CATALOG_PROVIDER_R }],
+      'P 失败不得被当作已确认未注册；只有从未确认出现的 R 才是缺口')
+  } finally {
+    setup.unsubscribe()
+    controller.dispose()
+  }
+})
+
+// --- refresh-model-catalog-and-add-balances / 2.1：last-good 整体替换与状态字段精确断言 ---
+await contractCase('controller 2.1：成功快照整体替换 groups/default/failures/partial，不跨代混合字段', async () => {
+  const setup = await makeFreshCatalogControllerForContract(RG_CATALOG_PARTIAL_SNAPSHOT)
+  const { controller, face, pending } = setup
+  try {
+    let proj = face.hooks.rolegroupCard.getSnapshot()
+    assert.equal(controller.catalogStatus, 'fresh')
+    assert.equal(controller.lastGoodCatalog.partial, true)
+    assert.deepEqual(controller.lastGoodCatalog.failures.map((failure) => failure.id), [RG_CATALOG_PROVIDER_P])
+    assert.deepEqual(controller.lastGoodCatalog.groups.map((group) => group.id), [RG_CATALOG_PROVIDER_Q])
+    assert.deepEqual(controller.lastGoodCatalog.default, { provider: RG_CATALOG_PROVIDER_Q, model: 'q-new' })
+    assert.equal(proj.catalog.partial, true)
+    assert.deepEqual(proj.catalog.staleProviders, [RG_CATALOG_PROVIDER_P])
+    const firstUpdatedAt = controller.lastGoodCatalog.updatedAt
+    assert.equal(typeof firstUpdatedAt, 'string')
+
+    const manual = controller.retryCatalog()
+    await flushMicrotasks()
+    assert.equal(pending.length, 2)
+    pending[1].resolve(cloneFixture(RG_CATALOG_RESPONSE_B))
+    await manual
+    await flushMicrotasks()
+
+    const lastGood = controller.lastGoodCatalog
+    assert.deepEqual(lastGood.groups, RG_CATALOG_RESPONSE_B.value.groups,
+      '新快照 groups 必须整体替换，不能与旧 Q/P 混合')
+    assert.deepEqual(lastGood.default, RG_CATALOG_RESPONSE_B.value.default)
+    assert.deepEqual(lastGood.failures, [], '旧 failures 必须清空，不能跨代残留')
+    assert.equal(lastGood.partial, false, '旧 partial 标记必须随新快照清除')
+    assert.equal(typeof lastGood.updatedAt, 'string')
+    assert.equal(Object.isFrozen(lastGood), true)
+    assert.equal(Object.isFrozen(lastGood.groups), true)
+    assert.deepEqual(Object.keys(lastGood).sort(), ['default', 'failures', 'groups', 'partial', 'updatedAt'])
+
+    proj = face.hooks.rolegroupCard.getSnapshot()
+    assert.equal(proj.catalog.status, 'fresh')
+    assert.equal(proj.catalog.partial, false)
+    assert.deepEqual(proj.catalog.error, null)
+    assert.deepEqual(proj.catalog.staleProviders, [])
+    assert.equal(proj.catalog.groups.some((group) => group.id === RG_CATALOG_PROVIDER_Q), false)
+    assert.equal(proj.catalog.groups.some((group) => group.id === RG_CATALOG_PROVIDER_P), false)
+    assert.ok(proj.catalog.groups.some((group) => group.id === 'provider-b'
+      && group.models.some((model) => model.id === 'b-model' && model.available === true)))
+  } finally {
+    setup.unsubscribe()
+    controller.dispose()
+  }
+})
+
+// --- refresh-model-catalog-and-add-balances / 2.2：latest-wins、同 tick 合并、必有尾随与 dispose ---
+await contractCase('controller 2.2a：A 在飞时同 tick 三次失效只合并一个尾随批次（精确 RPC 与发布次数）', async () => {
+  const ctxBundle = makeDeferredCatalogCtx()
+  const controller = new RolegroupCardController(
+    makeFakeScope({ value: SECTION_ALL(), base: SECTION_ALL(), user: undefined }),
+    ctxBundle.ctx,
+  )
+  let unsubscribe
+  try {
+    const face = controller.inject()
+    const notices = []
+    unsubscribe = face.hooks.rolegroupCard.subscribe(() => notices.push(1))
+    assert.equal(ctxBundle.pending.length, 1)
+    assert.deepEqual(ctxBundle.calls, ['models/catalog'])
+    assert.equal(notices.length, 1, '首轮 refreshing 发布一次')
+    ctxBundle.pending[0].resolve(cloneFixture(RG_CATALOG_PRIOR_SNAPSHOT))
+    await flushMicrotasks()
+    assert.equal(controller.catalogStatus, 'fresh')
+    assert.equal(notices.length, 2, '首轮 fresh 发布一次')
+    assert.equal(controller.catalogGeneration, 1)
+
+    const manual = controller.retryCatalog()
+    assert.equal(ctxBundle.pending.length, 2, '手动刷新立即发起 B（A 在飞不早退）')
+    assert.equal(controller.catalogStatus, 'refreshing')
+    assert.equal(notices.length, 3, '手动刷新刷新中发布一次')
+    const invalidationBefore = controller.catalogInvalidation
+    controller.invalidateCatalog()
+    controller.invalidateCatalog()
+    controller.invalidateCatalog()
+    assert.equal(controller.catalogInvalidation, invalidationBefore + 3)
+    assert.equal(controller.catalogStatus, 'stale')
+    assert.equal(notices.length, 4, '同 tick 后续失效不重复发布仍为 stale 的投影')
+    assert.equal(ctxBundle.pending.length, 2, '失效只安排微任务，不同步发第二个请求')
+    await flushMicrotasks()
+    assert.equal(ctxBundle.pending.length, 3, '同 tick 三次失效只产生一个尾随请求')
+    assert.equal(ctxBundle.calls.length, 3)
+    assert.equal(controller.catalogStatus, 'refreshing')
+    assert.equal(notices.length, 5, '尾随请求启动发布一次')
+    assert.equal(controller.catalogGeneration, 3)
+
+    ctxBundle.pending[1].resolve(cloneFixture(RG_CATALOG_RESPONSE_A))
+    await manual
+    await flushMicrotasks()
+    assert.notEqual(controller.catalogStatus, 'fresh', '旧 A 成功不得把目录停在 fresh')
+    assert.deepEqual(controller.lastGoodCatalog.groups, RG_CATALOG_PRIOR_SNAPSHOT.value.groups)
+    assert.equal(notices.length, 5, '旧 generation 结算不得发布')
+
+    ctxBundle.pending[2].resolve(cloneFixture(RG_CATALOG_RESPONSE_B))
+    await flushMicrotasks()
+    assert.equal(controller.catalogStatus, 'fresh')
+    assert.deepEqual(controller.lastGoodCatalog.groups, RG_CATALOG_RESPONSE_B.value.groups)
+    assert.equal(notices.length, 6, '尾随 B 成功发布一次 fresh')
+    assert.equal(ctxBundle.calls.length, 3, '全过程精确 3 次 models.catalog')
+    assert.equal(ctxBundle.pending.length, 3)
+    const proj = face.hooks.rolegroupCard.getSnapshot()
+    assert.equal(proj.catalog.status, 'fresh')
+    assert.equal(proj.catalog.groups.some((group) => group.id === 'provider-b'), true)
+    assert.equal(proj.catalog.groups.some((group) => group.id === 'provider-a'), false)
+  } finally {
+    unsubscribe?.()
+    controller.dispose()
+  }
+})
+
+await contractCase('controller 2.2b：dispose 后迟到成功/失败/partial 零发布、投影与状态不变且不再发 RPC', async () => {
+  const cases = [
+    {
+      name: '成功',
+      settle: (deferred) => deferred.resolve(cloneFixture(RG_CATALOG_RESPONSE_B)),
+    },
+    {
+      name: '失败',
+      settle: (deferred) => deferred.reject(Object.assign(new Error('late failure'), { code: 'late-failure' })),
+    },
+    {
+      name: 'partial',
+      settle: (deferred) => deferred.resolve(cloneFixture(RG_CATALOG_PARTIAL_SNAPSHOT)),
+    },
+  ]
+  for (const item of cases) {
+    const ctxBundle = makeDeferredCatalogCtx()
+    const scope = makeFakeScope({ value: SECTION_ALL(), base: SECTION_ALL(), user: undefined })
+    const controller = new RolegroupCardController(scope, ctxBundle.ctx)
+    const face = controller.inject()
+    const notices = []
+    const unsubscribe = face.hooks.rolegroupCard.subscribe(() => notices.push(1))
+    assert.equal(ctxBundle.pending.length, 1, `${item.name} 前置：请求在飞`)
+    assert.equal(notices.length, 1)
+    controller.dispose()
+    const afterDispose = {
+      snapshot: cloneFixture(face.hooks.rolegroupCard.getSnapshot()),
+      status: controller.catalogStatus,
+      lastGood: controller.lastGoodCatalog,
+      error: controller.catalogError,
+      generation: controller.catalogGeneration,
+      calls: [...ctxBundle.calls],
+      pending: ctxBundle.pending.length,
+      notices: notices.length,
+      invalidations: controller.catalogInvalidation,
+    }
+    controller.retryCatalog()
+    controller.invalidateCatalog()
+    await flushMicrotasks()
+    assert.equal(ctxBundle.calls.length, afterDispose.calls.length, `${item.name}：dispose 后不得再发 RPC`)
+    assert.equal(ctxBundle.pending.length, afterDispose.pending, `${item.name}：dispose 后不得追加 deferred 请求`)
+    assert.equal(controller.catalogInvalidation, afterDispose.invalidations, `${item.name}：dispose 后失效无效`)
+
+    item.settle(ctxBundle.pending[0])
+    await flushMicrotasks()
+    assert.equal(notices.length, afterDispose.notices, `${item.name}：dispose 后迟到结算零发布`)
+    assert.deepEqual(face.hooks.rolegroupCard.getSnapshot(), afterDispose.snapshot, `${item.name}：投影快照不变`)
+    assert.equal(controller.catalogStatus, afterDispose.status, `${item.name}：状态不变`)
+    assert.equal(controller.lastGoodCatalog, afterDispose.lastGood, `${item.name}：last-good 引用不变`)
+    assert.equal(controller.catalogError, afterDispose.error, `${item.name}：error 不变`)
+    assert.equal(controller.catalogGeneration, afterDispose.generation, `${item.name}：generation 不变`)
+    assert.equal(scope.calls.mutate.length, 0)
+    assert.equal(controller.selectedToolName, 'analyst')
+    unsubscribe()
+  }
+})
+
+await contractCase('controller 2.2c：隐藏期失效只标 stale、不发 RPC，旧 last-good 与 groups 保留', async () => {
+  const setup = await makeFreshCatalogControllerForContract()
+  const { controller, face, calls, pending, unsubscribe } = setup
+  try {
+    assert.equal(controller.catalogStatus, 'fresh')
+    assert.equal(controller.catalogVisible, true)
+    unsubscribe()
+    assert.equal(controller.catalogVisible, false)
+    const before = controller.lastGoodCatalog
+    const invalidationBefore = controller.catalogInvalidation
+    controller.invalidateCatalog()
+    await flushMicrotasks()
+    assert.equal(controller.catalogInvalidation, invalidationBefore + 1)
+    assert.equal(controller.catalogStatus, 'stale')
+    assert.equal(controller.lastGoodCatalog, before, '隐藏失效不得清空 last-good')
+    assert.deepEqual(calls, ['models/catalog'], '隐藏期失效不得发目录 RPC')
+    assert.equal(pending.length, 1)
+    const proj = face.hooks.rolegroupCard.getSnapshot()
+    assert.equal(proj.catalog.status, 'stale')
+    assert.ok(proj.catalog.groups.some((group) => group.id === RG_CATALOG_PROVIDER_P))
+    assert.ok(proj.catalog.groups.some((group) => group.id === RG_CATALOG_PROVIDER_Q))
+  } finally {
+    controller.dispose()
+  }
+})
+
+// --- refresh-model-catalog-and-add-balances / 2.3：partial 逐 provider 合并与 stale 安全判据 ---
+function makePartialMergeSnapshots() {
+  const prior = cloneFixture(RG_CATALOG_PRIOR_SNAPSHOT)
+  prior.value.groups[0].models[0].reasoning = { efforts: [{ id: 'low', name: 'Low' }] } // P 旧元数据
+  const partial = cloneFixture(RG_CATALOG_PARTIAL_SNAPSHOT)
+  partial.value.groups[0].models[0].reasoning = { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }] }
+  return { prior, partial }
+}
+
+function makePartialMergeScope() {
+  const base = SECTION_ALL()
+  const roles = base.roles.map((row) => {
+    if (row.toolName === 'analyst') return { ...row, provider: RG_CATALOG_PROVIDER_P, model: 'p-old', reasoningEffort: 'high' }
+    if (row.toolName === 'planner') return { ...row, provider: RG_CATALOG_PROVIDER_Q, model: 'q-new', reasoningEffort: 'bogus' }
+    if (row.toolName === 'coder') return { ...row, provider: RG_CATALOG_PROVIDER_Q, model: 'q-old', reasoningEffort: 'high' }
+    if (row.toolName === 'reviewer') return { ...row, provider: RG_CATALOG_PROVIDER_R, model: 'r-old' }
+    if (row.toolName === 'scout') return { ...row, provider: RG_CATALOG_PROVIDER_P, model: 'p-old' }
+    if (row.toolName === 'vision') return { ...row, provider: RG_CATALOG_PROVIDER_Q, model: 'q-new' }
+    if (row.toolName === 'fallback') return { ...row, provider: 'provider-s', model: 's-old' }
+    return row
+  })
+  return { value: { enabled: true, roles }, base }
+}
+
+async function makeFreshPartialMergeSetup() {
+  const snapshots = makePartialMergeSnapshots()
+  const fixture = makePartialMergeScope()
+  const scope = makeFakeScope({ value: fixture.value, base: SECTION_ALL(), user: undefined })
+  const ctxBundle = makeDeferredCatalogCtx()
+  const controller = new RolegroupCardController(scope, ctxBundle.ctx)
+  const face = controller.inject()
+  const unsubscribe = face.hooks.rolegroupCard.subscribe(() => {})
+  await flushMicrotasks()
+  ctxBundle.pending[0].resolve(cloneFixture(snapshots.prior))
+  await flushMicrotasks()
+  const refresh = controller.retryCatalog()
+  await flushMicrotasks()
+  ctxBundle.pending[1].resolve(cloneFixture(snapshots.partial))
+  await refresh
+  await flushMicrotasks()
+  return { scope, ctxBundle, pending: ctxBundle.pending, controller, face, unsubscribe, snapshots }
+}
+
+await contractCase('controller 2.3a：partial P/Q/R/S 三组结果——仅 P stale、Q 新快照、Q旧/R/S 确认缺失 available:false 且 P 不入 gap', async () => {
+  const setup = await makeFreshPartialMergeSetup()
+  const { controller, face, scope, ctxBundle } = setup
+  try {
+    assert.equal(controller.catalogStatus, 'fresh')
+    assert.equal(controller.catalogError, null)
+    let proj = face.hooks.rolegroupCard.getSnapshot()
+    assert.equal(proj.catalog.status, 'fresh')
+    assert.equal(proj.catalog.partial, true)
+    assert.deepEqual(proj.catalog.staleProviders, [RG_CATALOG_PROVIDER_P])
+    assert.deepEqual(proj.routeGaps, [
+      { toolName: 'reviewer', provider: RG_CATALOG_PROVIDER_R },
+      { toolName: 'fallback', provider: 'provider-s' },
+    ], '只有已确认缺失的 R/S 是 gap；失败的 P 不是确认未注册')
+
+    const p = proj.catalog.groups.find((group) => group.id === RG_CATALOG_PROVIDER_P)
+    assert.ok(p, 'P 旧 group 必须保留')
+    assert.deepEqual(p.models.map((model) => model.id), ['p-old'])
+    assert.equal(p.models[0].available, true, 'P 旧信息保留为旧值，不是确认缺失的 available:false')
+    const q = proj.catalog.groups.find((group) => group.id === RG_CATALOG_PROVIDER_Q)
+    assert.ok(q, 'Q 新 group 必须存在')
+    assert.equal(q.models.find((model) => model.id === 'q-new').available, true)
+    assert.equal(q.models.find((model) => model.id === 'q-old').available, false,
+      'Q old 已被新快照确认缺失，绑定旧模型保留为 available:false')
+    const r = proj.catalog.groups.find((group) => group.id === RG_CATALOG_PROVIDER_R)
+    assert.equal(r.models.find((model) => model.id === 'r-old').available, false)
+    const s = proj.catalog.groups.find((group) => group.id === 'provider-s')
+    assert.equal(s.models.find((model) => model.id === 's-old').available, false)
+
+    assert.equal(controller.effortsOf(RG_CATALOG_PROVIDER_P, 'p-old'), undefined,
+      'provider 级 stale 关闭 P 的旧 reasoning 硬校验')
+    assert.deepEqual(controller.effortsOf(RG_CATALOG_PROVIDER_Q, 'q-new'), ['low', 'high'],
+      'Q 已 fresh 确认，reasoning 硬校验恢复')
+    assert.equal(proj.rows.find((row) => row.toolName === 'analyst').invalidFields.includes('reasoningEffort'), false)
+    assert.equal(proj.rows.find((row) => row.toolName === 'planner').invalidFields.includes('reasoningEffort'), true)
+
+    controller.fillUnavailableRoutes()
+    proj = face.hooks.rolegroupCard.getSnapshot()
+    const analyst = proj.rows.find((row) => row.toolName === 'analyst')
+    const coder = proj.rows.find((row) => row.toolName === 'coder')
+    const reviewer = proj.rows.find((row) => row.toolName === 'reviewer')
+    const fallback = proj.rows.find((row) => row.toolName === 'fallback')
+    assert.deepEqual([analyst.provider, analyst.model], [RG_CATALOG_PROVIDER_P, 'p-old'], 'P 缺口不得被补齐/改绑')
+    assert.deepEqual([coder.provider, coder.model], [RG_CATALOG_PROVIDER_Q, 'q-old'], '已存但模型缺失的绑定不得被改绑')
+    assert.deepEqual([reviewer.provider, reviewer.model], [RG_CATALOG_PROVIDER_Q, 'q-new'],
+      '已确认缺失的 R 可按新默认路由补齐草稿')
+    assert.deepEqual([fallback.provider, fallback.model], [RG_CATALOG_PROVIDER_Q, 'q-new'])
+    assert.deepEqual(proj.routeGaps, [], '补齐已确认缺失后无剩余 provider gap')
+    assert.deepEqual(proj.catalog.staleProviders, [RG_CATALOG_PROVIDER_P])
+    assert.equal(scope.calls.mutate.length, 0, '目录合并/补齐只改草稿，零 scope.mutate')
+    assert.equal(ctxBundle.calls.length, 2)
+  } finally {
+    setup.unsubscribe()
+    controller.dispose()
+  }
+})
+
+await contractCase('controller 2.3b：全局 stale/refreshing/暖 error 关闭全部补齐与 reasoning 硬校验，fresh 且确认后只恢复 Q', async () => {
+  const setup = await makeFreshPartialMergeSetup()
+  const { controller, face, pending, scope, snapshots } = setup
+  try {
+    face.editRole('coder', 'summary', 'partial draft survives stale')
+    const draftSnapshot = JSON.stringify(controller.draftRows())
+    const selection = controller.selectedToolName
+    assert.equal(face.hooks.rolegroupCard.getSnapshot().rows
+      .find((row) => row.toolName === 'planner').invalidFields.includes('reasoningEffort'), true)
+    assert.equal(face.hooks.rolegroupCard.getSnapshot().rows
+      .find((row) => row.toolName === 'analyst').invalidFields.includes('reasoningEffort'), false)
+
+    controller.invalidateCatalog()
+    assert.equal(controller.catalogStatus, 'stale')
+    assert.equal(controller.effortsOf(RG_CATALOG_PROVIDER_Q, 'q-new'), undefined)
+    assert.equal(controller.effortsOf(RG_CATALOG_PROVIDER_P, 'p-old'), undefined)
+    let proj = face.hooks.rolegroupCard.getSnapshot()
+    // 3.3 依据：stale 下仍需向 UI 展示旧 last-good 的已确认缺口，好让补齐按钮以真实 disabled 呈现；
+    // 展示（routeGaps）与可操作（catalog.actionable/fill 门槛）分离：fill 仍必须 no-op，草稿不变。
+    assert.equal(proj.catalog.actionable, false, '全局 stale 不可操作')
+    assert.deepEqual(proj.routeGaps.map((gap) => gap.toolName), ['reviewer', 'fallback'],
+      '全局 stale 保留旧 last-good 缺口只读展示；P 失败仍不产生 gap')
+    assert.equal(proj.rows.find((row) => row.toolName === 'planner').invalidFields.includes('reasoningEffort'), false,
+      'stale 下旧 reasoning 元数据只展示，不新增 invalidFields')
+    assert.equal(proj.rows.find((row) => row.toolName === 'analyst').invalidFields.includes('reasoningEffort'), false)
+    controller.fillUnavailableRoutes()
+    assert.equal(JSON.stringify(controller.draftRows()), draftSnapshot, 'stale 下 fill 前后草稿序列化必须完全相同')
+    assert.equal(controller.selectedToolName, selection)
+    assert.equal(scope.calls.mutate.length, 0)
+
+    await flushMicrotasks()
+    assert.equal(pending.length, 3, 'setup 已有 2 次（初载 + partial），失效再发第 3 个请求')
+    assert.equal(controller.catalogStatus, 'refreshing')
+    assert.equal(controller.effortsOf(RG_CATALOG_PROVIDER_Q, 'q-new'), undefined,
+      '带未处理失效的 refreshing 同等关闭硬校验')
+    proj = face.hooks.rolegroupCard.getSnapshot()
+    assert.equal(proj.catalog.actionable, false)
+    assert.deepEqual(proj.routeGaps.map((gap) => gap.toolName), ['reviewer', 'fallback'])
+    controller.fillUnavailableRoutes()
+    assert.equal(JSON.stringify(controller.draftRows()), draftSnapshot, 'refreshing 下 fill 仍须 no-op')
+
+    pending[2].resolve(cloneFixture(RG_CATALOG_WARM_ERROR_RESPONSE))
+    await flushMicrotasks()
+    assert.equal(controller.catalogStatus, 'error')
+    assert.deepEqual(controller.catalogError, { kind: 'warm', code: 'catalog-warm-failure' })
+    assert.equal(controller.effortsOf(RG_CATALOG_PROVIDER_Q, 'q-new'), undefined)
+    assert.equal(controller.effortsOf(RG_CATALOG_PROVIDER_P, 'p-old'), undefined)
+    proj = face.hooks.rolegroupCard.getSnapshot()
+    assert.equal(proj.catalog.actionable, false)
+    assert.deepEqual(proj.routeGaps.map((gap) => gap.toolName), ['reviewer', 'fallback'])
+    assert.equal(proj.rows.find((row) => row.toolName === 'planner').invalidFields.includes('reasoningEffort'), false,
+      '暖 error 下旧元数据不得新增 reasoningEffort 错误')
+    controller.fillUnavailableRoutes()
+    assert.equal(JSON.stringify(controller.draftRows()), draftSnapshot, '暖 error 下 fill 也不得改草稿')
+
+    const retry = controller.retryCatalog()
+    await flushMicrotasks()
+    assert.equal(pending.length, 4)
+    pending[3].resolve(cloneFixture(snapshots.partial))
+    await retry
+    await flushMicrotasks()
+    assert.equal(controller.catalogStatus, 'fresh')
+    assert.equal(controller.catalogError, null)
+    assert.deepEqual(controller.effortsOf(RG_CATALOG_PROVIDER_Q, 'q-new'), ['low', 'high'])
+    assert.equal(controller.effortsOf(RG_CATALOG_PROVIDER_P, 'p-old'), undefined,
+      '恢复 fresh 后 P 仍为 provider 级 stale，只禁用 P')
+    proj = face.hooks.rolegroupCard.getSnapshot()
+    assert.deepEqual(proj.catalog.staleProviders, [RG_CATALOG_PROVIDER_P])
+    assert.equal(proj.rows.find((row) => row.toolName === 'planner').invalidFields.includes('reasoningEffort'), true,
+      'fresh 且 Q 已确认后恢复 reasoningEffort 硬校验')
+    assert.equal(proj.rows.find((row) => row.toolName === 'analyst').invalidFields.includes('reasoningEffort'), false)
+    assert.deepEqual(proj.routeGaps.map((gap) => gap.toolName), ['reviewer', 'fallback'])
+
+    controller.fillUnavailableRoutes()
+    proj = face.hooks.rolegroupCard.getSnapshot()
+    assert.deepEqual([proj.rows.find((row) => row.toolName === 'analyst').provider,
+      proj.rows.find((row) => row.toolName === 'analyst').model], [RG_CATALOG_PROVIDER_P, 'p-old'])
+    assert.deepEqual([proj.rows.find((row) => row.toolName === 'reviewer').provider,
+      proj.rows.find((row) => row.toolName === 'reviewer').model], [RG_CATALOG_PROVIDER_Q, 'q-new'])
+    assert.equal(scope.calls.mutate.length, 0)
+  } finally {
+    setup.unsubscribe()
+    controller.dispose()
+  }
+})
+
+await contractCase('controller 2.3c：手动从 fresh 刷新且无新失效时旧 last-good 仍可用，不误当全局 stale', async () => {
+  const setup = await makeFreshPartialMergeSetup()
+  const { controller, face, pending, scope } = setup
+  try {
+    const invalidationBefore = controller.catalogInvalidation
+    const manual = controller.retryCatalog()
+    await flushMicrotasks()
+    assert.equal(pending.length, 3)
+    assert.equal(controller.catalogStatus, 'refreshing')
+    assert.equal(controller.catalogInvalidation, invalidationBefore)
+    let proj = face.hooks.rolegroupCard.getSnapshot()
+    assert.equal(proj.catalog.status, 'refreshing')
+    assert.deepEqual(proj.catalog.staleProviders, [RG_CATALOG_PROVIDER_P])
+    assert.ok(proj.catalog.groups.some((group) => group.id === RG_CATALOG_PROVIDER_P))
+    assert.ok(proj.catalog.groups.some((group) => group.id === RG_CATALOG_PROVIDER_Q
+      && group.models.some((model) => model.id === 'q-new' && model.available === true)))
+    assert.deepEqual(proj.routeGaps.map((gap) => gap.toolName), ['reviewer', 'fallback'],
+      '无新失效的 refreshing 仍可操作旧 last-good 的已确认缺口')
+    assert.deepEqual(controller.effortsOf(RG_CATALOG_PROVIDER_Q, 'q-new'), ['low', 'high'],
+      'Q 仍处于已确认 fresh 版本，硬校验可用')
+    assert.equal(controller.effortsOf(RG_CATALOG_PROVIDER_P, 'p-old'), undefined,
+      'P 仍处于 provider 级 stale')
+    assert.equal(proj.rows.find((row) => row.toolName === 'planner').invalidFields.includes('reasoningEffort'), true,
+      '手动刷新的无失效 refreshing 不得误删确认元数据的硬校验')
+    assert.equal(scope.calls.mutate.length, 0)
+
+    controller.fillUnavailableRoutes()
+    proj = face.hooks.rolegroupCard.getSnapshot()
+    assert.deepEqual([proj.rows.find((row) => row.toolName === 'analyst').provider,
+      proj.rows.find((row) => row.toolName === 'analyst').model], [RG_CATALOG_PROVIDER_P, 'p-old'])
+    assert.deepEqual([proj.rows.find((row) => row.toolName === 'reviewer').provider,
+      proj.rows.find((row) => row.toolName === 'reviewer').model], [RG_CATALOG_PROVIDER_Q, 'q-new'],
+    '无新失效的 refreshing 仍可按旧 last-good 补齐已确认缺口')
+    assert.equal(scope.calls.mutate.length, 0)
+
+    pending[2].resolve(cloneFixture(RG_CATALOG_PARTIAL_SNAPSHOT))
+    await manual
+    await flushMicrotasks()
+    assert.equal(controller.catalogStatus, 'fresh')
+    assert.equal(controller.catalogError, null)
+    assert.deepEqual(face.hooks.rolegroupCard.getSnapshot().catalog.staleProviders, [RG_CATALOG_PROVIDER_P])
+  } finally {
+    setup.unsubscribe()
+    controller.dispose()
+  }
+})
+
+// --- refresh-model-catalog-and-add-balances / 2.4：目录刷新与角色配置隔离、无 TTL ---
+function makeCatalogIsolationScope() {
+  const base = SECTION_ALL()
+  const roles = base.roles.map((row, index) => ({
+    ...row,
+    provider: row.toolName === 'analyst' ? RG_CATALOG_PROVIDER_P
+      : row.toolName === 'coder' ? RG_CATALOG_PROVIDER_Q : row.provider,
+    model: row.toolName === 'analyst' ? 'p-old'
+      : row.toolName === 'coder' ? 'q-new' : row.model,
+    fallbackModels: [
+      `backup-${index}-a/model-a`,
+      `backup-${index}-b/model-b`,
+      'deepseek-account/deepseek-flash',
+    ],
+  }))
+  return makeFakeScope({ value: { enabled: true, roles }, base: SECTION_ALL(), user: undefined })
+}
+
+await contractCase('controller 2.4a：刷新成功/暖失败/partial/乱序/dispose 均不改草稿、已存 rows、选择、主路由与多条 fallbackModels', async () => {
+  const scope = makeCatalogIsolationScope()
+  const ctxBundle = makeDeferredCatalogCtx()
+  const controller = new RolegroupCardController(scope, ctxBundle.ctx)
+  const face = controller.inject()
+  const unsubscribe = face.hooks.rolegroupCard.subscribe(() => {})
+  await flushMicrotasks()
+  ctxBundle.pending[0].resolve(cloneFixture(RG_CATALOG_PRIOR_SNAPSHOT))
+  await flushMicrotasks()
+  assert.equal(controller.catalogStatus, 'fresh')
+
+  face.selectRole('coder')
+  face.editRole('coder', 'summary', 'unsaved catalog isolation draft')
+  face.editRole('analyst', 'model', 'p-old-edited')
+  const expected = {
+    draftSerialized: JSON.stringify(controller.draftRows()),
+    draftRows: cloneFixture(controller.draftRows()),
+    selectedToolName: controller.selectedToolName,
+    effectiveRows: cloneFixture(controller.effectiveRows()),
+    savedValue: cloneFixture(scope.getSnapshot().value),
+    routes: controller.draftRows().map((row) => [row.toolName, row.provider, row.model]),
+    fallbacks: new Map(controller.draftRows().map((row) => [row.toolName, cloneFixture(row.fallbackModels)])),
+  }
+  assert.equal(expected.selectedToolName, 'coder')
+  assert.equal(expected.draftRows.find((row) => row.toolName === 'coder').summary, 'unsaved catalog isolation draft')
+  assert.equal(expected.draftRows.find((row) => row.toolName === 'analyst').model, 'p-old-edited')
+  for (const row of expected.draftRows) assert.equal(row.fallbackModels.length, 3, 'fixture 必须含多条备用链')
+
+  let repairCalls = 0
+  const originalRepair = controller.repairSelection.bind(controller)
+  controller.repairSelection = (...args) => {
+    repairCalls += 1
+    return originalRepair(...args)
+  }
+  const assertIsolation = (stage) => {
+    assert.equal(repairCalls, 0, `${stage}：目录刷新不得调用 repairSelection`)
+    assert.equal(scope.calls.mutate.length, 0, `${stage}：不得调用 scope.mutate`)
+    assert.equal(scope.calls.unset.length, 0, `${stage}：不得 unset 配置`)
+    assert.equal(JSON.stringify(controller.draftRows()), expected.draftSerialized, `${stage}：草稿序列化不变`)
+    assert.deepEqual(controller.draftRows(), expected.draftRows, `${stage}：未保存编辑逐项不变`)
+    assert.equal(controller.selectedToolName, expected.selectedToolName, `${stage}：当前选择不变`)
+    assert.deepEqual(controller.effectiveRows(), expected.effectiveRows, `${stage}：已存/生效 rows 不变`)
+    assert.deepEqual(scope.getSnapshot().value, expected.savedValue, `${stage}：scope 已存配置不变`)
+    assert.deepEqual(controller.draftRows().map((row) => [row.toolName, row.provider, row.model]),
+      expected.routes, `${stage}：主路由与模型不得自动改绑`)
+    for (const row of controller.draftRows()) {
+      assert.deepEqual(row.fallbackModels, expected.fallbacks.get(row.toolName),
+        `${stage}：${row.toolName} 多条 fallbackModels 逐项不变`)
+    }
+  }
+  try {
+    let manual = controller.retryCatalog()
+    await flushMicrotasks()
+    ctxBundle.pending[1].resolve(cloneFixture(RG_CATALOG_RESPONSE_B))
+    await manual
+    await flushMicrotasks()
+    assert.equal(controller.catalogStatus, 'fresh')
+    assertIsolation('刷新成功')
+
+    manual = controller.retryCatalog()
+    await flushMicrotasks()
+    ctxBundle.pending[2].resolve(cloneFixture(RG_CATALOG_WARM_ERROR_RESPONSE))
+    await manual
+    await flushMicrotasks()
+    assert.equal(controller.catalogStatus, 'error')
+    assertIsolation('暖失败')
+
+    manual = controller.retryCatalog()
+    await flushMicrotasks()
+    ctxBundle.pending[3].resolve(cloneFixture(RG_CATALOG_PARTIAL_SNAPSHOT))
+    await manual
+    await flushMicrotasks()
+    assert.equal(controller.catalogStatus, 'fresh')
+    assert.equal(controller.lastGoodCatalog.partial, true)
+    assertIsolation('partial')
+
+    const first = controller.retryCatalog()
+    await flushMicrotasks()
+    const second = controller.retryCatalog()
+    await flushMicrotasks()
+    ctxBundle.pending[5].resolve(cloneFixture(RG_CATALOG_RESPONSE_B))
+    await second
+    await flushMicrotasks()
+    assert.equal(controller.catalogStatus, 'fresh')
+    assertIsolation('乱序 B 成功')
+    ctxBundle.pending[4].resolve(cloneFixture(RG_CATALOG_RESPONSE_A))
+    await first
+    await flushMicrotasks()
+    assert.equal(controller.catalogStatus, 'fresh')
+    assert.deepEqual(controller.lastGoodCatalog.groups, RG_CATALOG_RESPONSE_B.value.groups)
+    assertIsolation('乱序 A 迟到')
+
+    const late = controller.retryCatalog()
+    await flushMicrotasks()
+    controller.dispose()
+    ctxBundle.pending[6].resolve(cloneFixture(RG_CATALOG_PARTIAL_SNAPSHOT))
+    await late
+    await flushMicrotasks()
+    assertIsolation('dispose 迟到 partial')
+    assert.equal(controller.catalogStatus, 'refreshing')
+    assert.equal(scope.calls.mutate.length, 0)
+  } finally {
+    unsubscribe?.()
+    controller.dispose()
+  }
+})
+
+await contractCase('controller 2.4b：无 TTL/定时器——假时钟推进 7 天不增加 RPC，路由/备用链不变', async () => {
+  const fakeTimers = makeFakeTimers()
+  const realSetTimeout = globalThis.setTimeout
+  const realSetInterval = globalThis.setInterval
+  const registrations = []
+  globalThis.setTimeout = (fn, delay) => {
+    registrations.push(['setTimeout', delay])
+    return fakeTimers.setTimeoutFn(fn, delay)
+  }
+  globalThis.setInterval = (fn, delay) => {
+    registrations.push(['setInterval', delay])
+    return fakeTimers.setTimeoutFn(fn, delay)
+  }
+  let setup
+  try {
+    setup = await makeFreshCatalogControllerForContract()
+    const { controller, scope, face, calls, pending } = setup
+    assert.equal(registrations.length, 0, '目录 controller 生命周期内不得注册 setTimeout/setInterval')
+    const callsBefore = [...calls]
+    const pendingBefore = pending.length
+    const lastGoodBefore = controller.lastGoodCatalog
+    const savedValueBefore = cloneFixture(scope.getSnapshot().value)
+    const effectiveBefore = cloneFixture(controller.effectiveRows())
+    const selectedBefore = controller.selectedToolName
+    const projBefore = cloneFixture(face.hooks.rolegroupCard.getSnapshot().catalog)
+
+    fakeTimers.advance(7 * 24 * 60 * 60 * 1000)
+    await flushMicrotasks()
+    assert.deepEqual(calls, callsBefore, '假时钟推进不得触发目录 RPC')
+    assert.equal(pending.length, pendingBefore)
+    assert.equal(controller.catalogStatus, 'fresh')
+    assert.equal(controller.lastGoodCatalog, lastGoodBefore)
+    assert.deepEqual(face.hooks.rolegroupCard.getSnapshot().catalog, projBefore)
+    assert.deepEqual(scope.getSnapshot().value, savedValueBefore)
+    assert.deepEqual(controller.effectiveRows(), effectiveBefore)
+    assert.equal(controller.selectedToolName, selectedBefore)
+
+    const controllerSrc = readFileSync(fileURLToPath(new URL('../src/client/controller.js', import.meta.url)), 'utf8')
+    assert.equal(/setTimeout|setInterval/.test(controllerSrc), false, 'controller 不得含定时器/TTL 分支')
+    assert.equal(controllerSrc.includes('Date.now'), false, 'controller 不得做基于时钟的 TTL 过期判断')
+  } finally {
+    globalThis.setTimeout = realSetTimeout
+    globalThis.setInterval = realSetInterval
+    setup?.unsubscribe()
+    setup?.controller.dispose()
+  }
+})
+
+// --- refresh-model-catalog-and-add-balances / 3.1：可见性驱动、重进门控与常驻手动刷新 ---
+await contractCase('controller 3.1a：未打开零预取；隐藏期五类事件+reset 只标 stale 不 RPC；listener 计数与退订幂等', async () => {
+  const ctxBundle = makeDeferredCatalogCtx()
+  const controller = new RolegroupCardController(
+    makeFakeScope({ value: SECTION_ALL(), base: SECTION_ALL(), user: undefined }),
+    ctxBundle.ctx,
+  )
+  const face = controller.inject()
+  try {
+    assert.equal(controller.catalogVisible, false)
+    for (const { event } of RG_CATALOG_EVENT_NAMES) {
+      controller.invalidateCatalog()
+      assert.equal(controller.catalogStatus, 'stale', `${event}：未打开时只标 stale`)
+      assert.equal(controller.catalogVisible, false)
+    }
+    await flushMicrotasks()
+    assert.equal(controller.catalogInvalidation, RG_CATALOG_EVENT_NAMES.length)
+    assert.deepEqual(ctxBundle.calls, [], '从未订阅/打开时事件不得预取目录')
+    assert.equal(ctxBundle.pending.length, 0)
+    assert.equal(controller.lastGoodCatalog, null)
+
+    const firstNotices = []
+    const unsubFirst = face.hooks.rolegroupCard.subscribe(() => firstNotices.push(1))
+    assert.equal(controller.catalogVisible, true)
+    assert.deepEqual(ctxBundle.calls, ['models/catalog'], '首次订阅只发一次懒加载')
+    assert.equal(ctxBundle.pending.length, 1)
+    assert.equal(firstNotices.length, 1, '首次 refreshing 发布一次')
+
+    const secondNotices = []
+    const unsubSecond = face.hooks.rolegroupCard.subscribe(() => secondNotices.push(1))
+    assert.equal(ctxBundle.pending.length, 1, '已有在飞请求时增加订阅不得重复 RPC')
+    assert.equal(secondNotices.length, 0)
+    unsubFirst()
+    unsubFirst()
+    assert.equal(controller.catalogVisible, true, '重复退订无副作用，仍有第二个 listener')
+    unsubSecond()
+    assert.equal(controller.catalogVisible, false, '末次退订后可见性关闭')
+
+    const thirdNotices = []
+    const unsubThird = face.hooks.rolegroupCard.subscribe(() => thirdNotices.push(1))
+    assert.equal(controller.catalogVisible, true)
+    assert.equal(ctxBundle.pending.length, 1, '在飞请求期间离开再重进不得重复发 RPC')
+    assert.deepEqual(ctxBundle.calls, ['models/catalog'])
+    ctxBundle.pending[0].resolve(cloneFixture(RG_CATALOG_PRIOR_SNAPSHOT))
+    await flushMicrotasks()
+    assert.equal(controller.catalogStatus, 'fresh')
+    assert.equal(thirdNotices.length, 1, '重进后 onFirst 不发布，结果 fresh 发布一次')
+    unsubThird()
+    assert.equal(controller.catalogVisible, false)
+
+    const noticesAtHide = thirdNotices.length
+    const lastGood = controller.lastGoodCatalog
+    const invalidationBefore = controller.catalogInvalidation
+    for (const { event } of RG_CATALOG_EVENT_NAMES) {
+      controller.invalidateCatalog()
+      assert.equal(controller.catalogStatus, 'stale', `${event}：隐藏期失效只标 stale`)
+    }
+    await flushMicrotasks()
+    assert.equal(controller.catalogInvalidation, invalidationBefore + RG_CATALOG_EVENT_NAMES.length)
+    assert.equal(controller.catalogStatus, 'stale')
+    assert.equal(controller.lastGoodCatalog, lastGood, '隐藏期失效不得清空 last-good')
+    assert.equal(ctxBundle.calls.length, 1, '隐藏期五类事件与 connection/reset 均不得发 RPC')
+    assert.equal(ctxBundle.pending.length, 1)
+    assert.equal(thirdNotices.length, noticesAtHide, '末次退订后 listener 不再收到发布')
+    const proj = face.hooks.rolegroupCard.getSnapshot()
+    assert.equal(proj.catalog.status, 'stale')
+    assert.ok(proj.catalog.groups.some((group) => group.id === RG_CATALOG_PROVIDER_P))
+    assert.ok(proj.catalog.groups.some((group) => group.id === RG_CATALOG_PROVIDER_Q))
+
+    controller.dispose()
+    const invalidationAfterDispose = controller.catalogInvalidation
+    controller.invalidateCatalog()
+    controller.retryCatalog()
+    await flushMicrotasks()
+    assert.equal(controller.catalogInvalidation, invalidationAfterDispose)
+    assert.equal(ctxBundle.calls.length, 1, 'dispose 后事件/手动动作不得再发 RPC')
+    assert.equal(ctxBundle.pending.length, 1)
+  } finally {
+    controller.dispose()
+  }
+})
+
+await contractCase('controller 3.1b：fresh 重进零额外请求，不发布不重复', async () => {
+  const setup = await makeFreshCatalogControllerForContract()
+  try {
+    assert.equal(setup.controller.catalogStatus, 'fresh')
+    setup.unsubscribe()
+    assert.equal(setup.controller.catalogVisible, false)
+    const notices = []
+    const unsub = setup.face.hooks.rolegroupCard.subscribe(() => notices.push(1))
+    assert.equal(setup.controller.catalogVisible, true)
+    assert.equal(setup.calls.length, 1, 'fresh 重进不得新增 models/catalog')
+    assert.equal(setup.pending.length, 1)
+    assert.equal(setup.controller.catalogStatus, 'fresh')
+    assert.equal(notices.length, 0, 'fresh 重进不发布新状态')
+    unsub()
+    assert.equal(setup.controller.catalogVisible, false)
+  } finally {
+    setup.controller.dispose()
+  }
+})
+
+await contractCase('controller 3.1c：隐藏失效 stale 后重进恰好一次请求并恢复 fresh', async () => {
+  const setup = await makeFreshCatalogControllerForContract()
+  try {
+    setup.unsubscribe()
+    setup.controller.invalidateCatalog()
+    await flushMicrotasks()
+    assert.equal(setup.controller.catalogStatus, 'stale')
+    assert.equal(setup.calls.length, 1, '隐藏失效不发 RPC')
+    const notices = []
+    const unsub = setup.face.hooks.rolegroupCard.subscribe(() => notices.push(1))
+    assert.equal(setup.controller.catalogVisible, true)
+    assert.equal(setup.controller.catalogStatus, 'refreshing')
+    assert.equal(setup.calls.length, 2, 'stale 重进恰好新增一次请求')
+    assert.equal(setup.pending.length, 2)
+    assert.equal(notices.length, 1, '重进启动 refreshing 发布一次')
+    setup.pending[1].resolve(cloneFixture(RG_CATALOG_RESPONSE_B))
+    await flushMicrotasks()
+    assert.equal(setup.controller.catalogStatus, 'fresh')
+    assert.equal(notices.length, 2, 'fresh 结果发布一次')
+    assert.equal(setup.calls.length, 2)
+    assert.deepEqual(setup.controller.lastGoodCatalog.groups, RG_CATALOG_RESPONSE_B.value.groups)
+    unsub()
+  } finally {
+    setup.controller.dispose()
+  }
+})
+
+await contractCase('controller 3.1d：冷 error 重进恰好一次请求并脱离 error', async () => {
+  const ctxBundle = makeDeferredCatalogCtx()
+  const controller = new RolegroupCardController(
+    makeFakeScope({ value: SECTION_ALL(), base: SECTION_ALL(), user: undefined }),
+    ctxBundle.ctx,
+  )
+  const face = controller.inject()
+  try {
+    const first = face.hooks.rolegroupCard.subscribe(() => {})
+    assert.equal(ctxBundle.pending.length, 1)
+    ctxBundle.pending[0].resolve(cloneFixture(RG_CATALOG_COLD_ERROR_RESPONSE))
+    await flushMicrotasks()
+    assert.equal(controller.catalogStatus, 'error')
+    assert.equal(controller.lastGoodCatalog, null)
+    assert.equal(ctxBundle.calls.length, 1)
+    first()
+    assert.equal(controller.catalogVisible, false)
+
+    const notices = []
+    const second = face.hooks.rolegroupCard.subscribe(() => notices.push(1))
+    assert.equal(controller.catalogVisible, true)
+    assert.equal(controller.catalogStatus, 'refreshing')
+    assert.equal(ctxBundle.calls.length, 2, '冷 error 重进恰好新增一次请求')
+    assert.equal(ctxBundle.pending.length, 2)
+    assert.equal(notices.length, 1)
+    ctxBundle.pending[1].resolve(cloneFixture(RG_CATALOG_RESPONSE_B))
+    await flushMicrotasks()
+    assert.equal(controller.catalogStatus, 'fresh')
+    assert.equal(controller.catalogError, null)
+    assert.equal(notices.length, 2)
+    assert.equal(ctxBundle.calls.length, 2)
+    assert.deepEqual(controller.lastGoodCatalog.groups, RG_CATALOG_RESPONSE_B.value.groups)
+    second()
+  } finally {
+    controller.dispose()
+  }
+})
+
+await contractCase('controller 3.1e：暖 error 保留旧值；重进恰好一次请求并恢复 fresh', async () => {
+  const setup = await makeFreshCatalogControllerForContract()
+  try {
+    const priorGroups = cloneFixture(setup.controller.lastGoodCatalog.groups)
+    const manual = setup.controller.retryCatalog()
+    await flushMicrotasks()
+    setup.pending[1].resolve(cloneFixture(RG_CATALOG_WARM_ERROR_RESPONSE))
+    await manual
+    await flushMicrotasks()
+    assert.equal(setup.controller.catalogStatus, 'error')
+    assert.deepEqual(setup.controller.catalogError, { kind: 'warm', code: 'catalog-warm-failure' })
+    assert.deepEqual(setup.controller.lastGoodCatalog.groups, priorGroups)
+    assert.equal(setup.calls.length, 2)
+    setup.unsubscribe()
+    assert.equal(setup.controller.catalogVisible, false)
+
+    const notices = []
+    const unsub = setup.face.hooks.rolegroupCard.subscribe(() => notices.push(1))
+    assert.equal(setup.controller.catalogVisible, true)
+    assert.equal(setup.controller.catalogStatus, 'refreshing')
+    assert.equal(setup.calls.length, 3, '暖 error 重进恰好新增一次请求')
+    assert.equal(setup.pending.length, 3)
+    assert.equal(notices.length, 1)
+    setup.pending[2].resolve(cloneFixture(RG_CATALOG_RESPONSE_B))
+    await flushMicrotasks()
+    assert.equal(setup.controller.catalogStatus, 'fresh')
+    assert.equal(setup.controller.catalogError, null)
+    assert.equal(notices.length, 2)
+    assert.equal(setup.calls.length, 3)
+    assert.deepEqual(setup.controller.lastGoodCatalog.groups, RG_CATALOG_RESPONSE_B.value.groups)
+    unsub()
+  } finally {
+    setup.controller.dispose()
+  }
+})
+
+await contractCase('controller 3.1f：无 last-good 的 fresh/refreshing 防御状态重进也必须重拉一次', async () => {
+  for (const status of ['fresh', 'refreshing']) {
+    const ctxBundle = makeDeferredCatalogCtx()
+    const controller = new RolegroupCardController(
+      makeFakeScope({ value: SECTION_ALL(), base: SECTION_ALL(), user: undefined }),
+      ctxBundle.ctx,
+    )
+    const face = controller.inject()
+    try {
+      // 防御性损坏状态：名义上 fresh/refreshing，但缺 last-good 且当前无在飞请求。
+      controller.catalogStatus = status
+      controller.lastGoodCatalog = null
+      controller.catalogRequestPending = false
+      const notices = []
+      const unsub = face.hooks.rolegroupCard.subscribe(() => notices.push(1))
+      assert.equal(controller.catalogVisible, true)
+      assert.equal(controller.catalogStatus, 'refreshing', `${status}/无 last-good 必须启动刷新`)
+      assert.deepEqual(ctxBundle.calls, ['models/catalog'], `${status}/无 last-good 必须恰好发一次请求`)
+      assert.equal(ctxBundle.pending.length, 1)
+      assert.equal(notices.length, 1)
+      ctxBundle.pending[0].resolve(cloneFixture(RG_CATALOG_PRIOR_SNAPSHOT))
+      await flushMicrotasks()
+      assert.equal(controller.catalogStatus, 'fresh')
+      assert.ok(controller.lastGoodCatalog !== null)
+      unsub()
+    } finally {
+      controller.dispose()
+    }
+  }
+})
+
+await contractCase('controller 3.1g：手动刷新在 fresh/stale/error 三态都立即新增一次请求', async () => {
+  const fresh = await makeFreshCatalogControllerForContract()
+  try {
+    assert.equal(fresh.calls.length, 1)
+    const manual = fresh.controller.retryCatalog()
+    assert.equal(fresh.calls.length, 2, 'fresh 手动刷新立即 +1')
+    assert.equal(fresh.pending.length, 2)
+    assert.equal(fresh.controller.catalogStatus, 'refreshing')
+    fresh.pending[1].resolve(cloneFixture(RG_CATALOG_RESPONSE_B))
+    await manual
+    await flushMicrotasks()
+    assert.equal(fresh.controller.catalogStatus, 'fresh')
+  } finally {
+    fresh.controller.dispose()
+  }
+
+  const stale = await makeFreshCatalogControllerForContract()
+  try {
+    stale.unsubscribe()
+    stale.controller.invalidateCatalog()
+    assert.equal(stale.controller.catalogStatus, 'stale')
+    assert.equal(stale.calls.length, 1)
+    const manual = stale.controller.retryCatalog()
+    assert.equal(stale.calls.length, 2, 'stale 手动刷新立即 +1')
+    assert.equal(stale.pending.length, 2)
+    assert.equal(stale.controller.catalogStatus, 'refreshing')
+    stale.pending[1].resolve(cloneFixture(RG_CATALOG_RESPONSE_B))
+    await manual
+    await flushMicrotasks()
+    assert.equal(stale.controller.catalogStatus, 'fresh')
+  } finally {
+    stale.controller.dispose()
+  }
+
+  const ctxBundle = makeDeferredCatalogCtx()
+  const errored = new RolegroupCardController(
+    makeFakeScope({ value: SECTION_ALL(), base: SECTION_ALL(), user: undefined }),
+    ctxBundle.ctx,
+  )
+  const face = errored.inject()
+  try {
+    const unsub = face.hooks.rolegroupCard.subscribe(() => {})
+    ctxBundle.pending[0].resolve(cloneFixture(RG_CATALOG_COLD_ERROR_RESPONSE))
+    await flushMicrotasks()
+    assert.equal(errored.catalogStatus, 'error')
+    assert.equal(ctxBundle.calls.length, 1)
+    const manual = errored.retryCatalog()
+    assert.equal(ctxBundle.calls.length, 2, 'error 手动刷新立即 +1')
+    assert.equal(ctxBundle.pending.length, 2)
+    assert.equal(errored.catalogStatus, 'refreshing')
+    ctxBundle.pending[1].resolve(cloneFixture(RG_CATALOG_RESPONSE_B))
+    await manual
+    await flushMicrotasks()
+    assert.equal(errored.catalogStatus, 'fresh')
+    assert.equal(ctxBundle.calls.length, 2)
+    unsub()
+  } finally {
+    errored.dispose()
+  }
 })
 
 // --- v0.8：接管态面板显示**整张生效表**（未列出的内置角色补成普通行，携带内置备用链）---
@@ -4955,6 +6843,32 @@ await okAsync('controller: restoreOfficial = 零覆盖接管（只写 enabled=tr
 
 
 
+
+await okAsync('controller: 恢复官方成功反馈不跨面板会期；重开清提示且不改配置/选择', async () => {
+  const section = SECTION_ALL()
+  const scope = makeFakeScope({ value: { ...section, enabled: true }, base: section, revision: 7 })
+  const controller = new RolegroupCardController(scope, IDLE_CTX())
+  const face = controller.inject()
+  let unsubscribe = face.hooks.rolegroupCard.subscribe(() => {})
+  await flushMicrotasks()
+  await face.restoreOfficial()
+  await flushMicrotasks()
+  assert.equal(face.hooks.rolegroupCard.getSnapshot().saveFeedback, 'success')
+  const valueBefore = cloneFixture(scope.getSnapshot().value)
+  const selectedBefore = controller.selectedToolName
+
+  unsubscribe()
+  unsubscribe = face.hooks.rolegroupCard.subscribe(() => {})
+  await flushMicrotasks()
+  const reopened = face.hooks.rolegroupCard.getSnapshot()
+  assert.equal(reopened.succeeded, false)
+  assert.equal(reopened.saveFeedback, 'clean', '重开后不得再显示上一会期的保存成功')
+  assert.deepEqual(scope.getSnapshot().value, valueBefore, '重开不得改角色配置')
+  assert.equal(controller.selectedToolName, selectedBefore, '重开不得改当前选择')
+  assert.equal(scope.calls.mutate.length, 1, '清提示不得新增配置写入')
+  unsubscribe()
+  controller.dispose()
+})
 
 await okAsync('client-card: 「恢复官方推荐」只在自定义态渲染（官方态不显示灰按钮）（v0.11.4/AC-6）', async () => {
   const card = readFileSync(fileURLToPath(new URL('../src/client/card.jsx', import.meta.url)), 'utf8')
@@ -5516,7 +7430,8 @@ await okAsync('role-settings-ui-0.13.0/T3-6: 目录 reject 可文本编辑，重
   await face.retryCatalog()
   proj = face.hooks.rolegroupCard.getSnapshot()
   assert.deepEqual(ctx.calls, ['models/catalog', 'models/catalog'], '初次拉取与重试都必须走 models/catalog')
-  assert.equal(proj.catalog.status, 'ready')
+  // 2.1 新契约：冷失败后重试成功回到 fresh（旧 ready 废弃）；错误态可编辑/重试不清草稿的语义保留。
+  assert.equal(proj.catalog.status, 'fresh')
   assert.equal(proj.selectedToolName, 'coder')
   assert.equal(proj.selectedRow.summary, 'catalog draft')
   assert.equal(proj.selectedRow.model, 'text-fallback-model')
@@ -5735,7 +7650,8 @@ await okAsync('controller: 推理档位按模型目录校验——非法值标�
   const face = controller.inject()
   const unsubscribe = face.hooks.rolegroupCard.subscribe(() => {})
   await flushMicrotasks()
-  assert.equal(face.hooks.rolegroupCard.getSnapshot().catalog.status, 'ready')
+  // 2.1 新契约：成功目录为 fresh（旧 ready 废弃）；非法/合法档位校验语义不变。
+  assert.equal(face.hooks.rolegroupCard.getSnapshot().catalog.status, 'fresh')
 
   // 非法档位：行级 invalid + 保存拦截
   face.editRole('coder', 'reasoningEffort', 'bogus')
@@ -6173,7 +8089,7 @@ await okAsync('docs: ADVANCED 锁 Team/备用链用户语义，当前文档删�
   const preamble = changelog.slice(0, firstVersion)
   assert.doesNotMatch(preamble, /0\.7\.0|dist-tags|npm[^\n]*latest/i, 'CHANGELOG 顶部不得保留内部里程碑史或动态 npm 注记')
   const versionHeadings = [...changelog.matchAll(/^## \[[^\]]+\].*$/gm)].map((match) => match[0])
-  assert.deepEqual(versionHeadings.slice(0, 2), ['## [0.18.0] — 2026-12-16', '## [0.17.0] — 2026-12-15'],
+  assert.deepEqual(versionHeadings.slice(0, 2), ['## [0.19.0] — 2026-12-22', '## [0.18.0] — 2026-12-16'],
     'CHANGELOG 前两个版本块必须依次是最新与上一个 release')
 
   const changelogBlock = (version) => {
@@ -6258,8 +8174,9 @@ await okAsync('client-locales: 词典 zh/en parity，card/cards 每个静态 t()
   const card = readFileSync(fileURLToPath(new URL('../src/client/card.jsx', import.meta.url)), 'utf8')
   const cards = readFileSync(fileURLToPath(new URL('../src/client/views/cards.jsx', import.meta.url)), 'utf8')
   const stats = readFileSync(fileURLToPath(new URL('../src/client/views/stats.jsx', import.meta.url)), 'utf8')
+  const usageBalance = readFileSync(fileURLToPath(new URL('../src/client/views/usage-balance.jsx', import.meta.url)), 'utf8')
   // 卡片/统计文案拆到 views/；词典检查必须随组件边界扩展，不能只查页壳。
-  const keys = [...`${card}\n${cards}\n${stats}`.matchAll(/(?:^|[^\w.])t\(\s*'([A-Za-z][\w]*)'/g)].map((m) => m[1])
+  const keys = [...`${card}\n${cards}\n${stats}\n${usageBalance}`.matchAll(/(?:^|[^\w.])t\(\s*'([A-Za-z][\w]*)'/g)].map((m) => m[1])
   assert.ok(keys.length > 0, 'card/cards 必须经 t() 读取文案')
   for (const key of new Set(keys)) {
     assert.ok(Object.hasOwn(zh, key), `card.jsx 的 t('${key}') 缺 zh 词条`)
@@ -6271,7 +8188,7 @@ await okAsync('client-locales: 反向锁——词典不得新增死键（静态�
   // 静态正则扫不到动态 t()：t(tag.key)（rowTags）、t(ERROR_KEYS[field])、t(cond ? 'a' : 'b')。
   // 这些 key 与「被测试当负向断言/parity 清单引用而保留」的 key 一并豁免；豁免之外新增的死键会红。
   const { zh } = await import(new URL('../src/client/locales.js', import.meta.url))
-  const src = ['src/client/card.jsx', 'src/client/views/cards.jsx', 'src/client/views/stats.jsx', 'src/client/ui.jsx']
+  const src = ['src/client/card.jsx', 'src/client/views/cards.jsx', 'src/client/views/stats.jsx', 'src/client/views/usage-balance.jsx', 'src/client/ui.jsx']
     .map((f) => readFileSync(fileURLToPath(new URL(`../${f}`, import.meta.url)), 'utf8')).join('\n')
   const used = new Set([...src.matchAll(/(?:^|[^\w.])t\(\s*'([A-Za-z][\w]*)'/g)].map((m) => m[1]))
   const exempt = new Set([
@@ -6766,11 +8683,18 @@ const renderBaseProjection = {
   catalog: { status: 'idle', groups: [], partial: false }, routeGaps: [], basePresent: true,
 }
 
-function renderRoleCard(projection, dict = renderZh) {
+function renderRoleCard(projection, dict = renderZh, options = {}) {
   const calls = []
   const actions = {}
-  for (const name of ['selectRole', 'editRole', 'addRole', 'removeRole', 'save', 'discard', 'restoreOfficial', 'retryCatalog', 'fillUnavailableRoutes', 'setStatsActive', 'refreshStats']) {
+  for (const name of ['selectRole', 'editRole', 'addRole', 'removeRole', 'save', 'discard', 'restoreOfficial', 'retryCatalog',
+    'fillUnavailableRoutes', 'setStatsActive', 'refreshStats', 'setUsageEnabled', 'setUsageActive', 'refreshUsage']) {
     actions[name] = (...args) => { calls.push([name, ...args]) }
+  }
+  if (typeof options.onOpenModelSettings === 'function') {
+    actions.onOpenModelSettings = (...args) => {
+      calls.push(['onOpenModelSettings', ...args])
+      return options.onOpenModelSettings(...args)
+    }
   }
   beginRenderHooks(projection)
   const tree = renderRegistration.component({
@@ -6837,6 +8761,7 @@ function renderWiredCard(controller, dict = renderZh) {
     restoreOfficial: face.restoreOfficial, retryCatalog: face.retryCatalog,
     fillUnavailableRoutes: face.fillUnavailableRoutes,
     setStatsActive: face.setStatsActive, refreshStats: face.refreshStats,
+    setUsageEnabled: face.setUsageEnabled, setUsageActive: face.setUsageActive, refreshUsage: face.refreshUsage,
   })
   const nodes = []
   const walk = (node) => {
@@ -7000,13 +8925,257 @@ await okAsync('v0.15.2/fill-failures: 拉取失败的 provider 不算未注册�
   await controller.retryCatalog()
   const face = controller.inject()
   const proj = face.hooks.rolegroupCard.getSnapshot()
-  assert.equal(proj.catalog.status, 'ready')
+  // 2.1 新契约：partial 成功为 fresh（旧 ready 废弃）；失败 provider 不算未注册的语义保留。
+  assert.equal(proj.catalog.status, 'fresh')
   assert.deepEqual(proj.routeGaps, [], '拉取失败的 provider 是未知而非未注册，不得计入 gap')
   controller.fillUnavailableRoutes()
   const after = face.hooks.rolegroupCard.getSnapshot()
   assert.equal(after.rows.find((row) => row.toolName === 'analyst').provider, 'ghost',
     'fill 不得改掉拉取失败 provider 的绑定')
   controller.dispose()
+})
+
+// --- refresh-model-catalog-and-add-balances / 3.3：目录新鲜度 UI、禁用补齐与自动刷新降级渲染 ---
+function makeCatalogRenderProjection(overrides = {}) {
+  const projection = makeRenderProjection()
+  projection.catalog = {
+    status: 'fresh',
+    groups: [{
+      id: 'qwen-token-plan-cn',
+      name: 'Qwen',
+      models: [{ id: 'qwen4-max', name: 'Qwen4 Max', available: true, reasoning: { efforts: [{ id: 'high', name: 'High' }] } }],
+    }],
+    partial: false,
+    error: null,
+    staleProviders: [],
+    hasLastGood: true,
+    actionable: true,
+    autoRefreshAvailable: true,
+    ...overrides,
+  }
+  return projection
+}
+
+await contractCase('client-card 3.3a：fresh/stale/error 均常驻手动刷新入口；SWR 旧值与全局过期/暖失败同屏，冷错误独立', async () => {
+  const textOfRendered = (rendered) => renderedTextOf({ props: { children: rendered.nodes } })
+  let rendered = renderRoleCard(makeCatalogRenderProjection())
+  let refresh = rendered.nodes.find((node) => node.type === 'button' && node.props?.['data-catalog-refresh'])
+  assert.ok(refresh, 'fresh 必须有常驻手动刷新入口')
+  assert.equal(refresh.props.disabled, false)
+  refresh.props.onClick()
+  assert.ok(rendered.calls.some((call) => call[0] === 'retryCatalog'), 'fresh 刷新按钮必须派发 retryCatalog')
+  assert.equal(textOfRendered(rendered).includes(renderZh.catalogPossiblyExpired), false, 'fresh 不显示过期文案')
+
+  rendered = renderRoleCard(makeCatalogRenderProjection({ status: 'stale', actionable: false }))
+  refresh = rendered.nodes.find((node) => node.type === 'button' && node.props?.['data-catalog-refresh'])
+  assert.ok(refresh, 'stale（SWR）必须有常驻手动刷新入口')
+  assert.equal(refresh.props.disabled, false)
+  rendered.calls.length = 0
+  refresh.props.onClick()
+  assert.ok(rendered.calls.some((call) => call[0] === 'retryCatalog'), 'stale 刷新按钮必须派发 retryCatalog')
+  const staleText = textOfRendered(rendered)
+  assert.ok(staleText.includes('qwen4-max'), 'stale 仍展示旧目录/已存模型值')
+  assert.ok(staleText.includes(renderZh.catalogPossiblyExpired), 'stale 旧值与全局可能过期文案必须同屏')
+  assert.ok(staleText.includes(renderZh.catalogRefresh))
+
+  rendered = renderRoleCard(makeCatalogRenderProjection({
+    status: 'error', error: { kind: 'warm', code: 'catalog-warm-failure' }, actionable: false,
+  }))
+  refresh = rendered.nodes.find((node) => node.type === 'button' && node.props?.['data-catalog-refresh'])
+  assert.ok(refresh, '暖 error 必须有常驻手动刷新入口')
+  assert.equal(refresh.props.disabled, false)
+  const warmText = textOfRendered(rendered)
+  assert.ok(warmText.includes('qwen4-max'), '暖失败保留旧 last-good 展示')
+  assert.ok(warmText.includes(renderZh.catalogWarmError), '暖失败提示刷新失败继续旧结果')
+  assert.ok(warmText.includes(renderZh.catalogPossiblyExpired), '暖失败旧值与过期文案同屏')
+  const warmAlert = rendered.nodes.find((node) => node.props?.role === 'alert')
+  assert.ok(warmAlert && collectRenderedText(warmAlert).includes(renderZh.catalogWarmError))
+  const warmRetry = rendered.nodes.find((node) => node.type === 'button' && node.props?.['data-catalog-retry'])
+  assert.ok(warmRetry, '暖失败仍保留重试按钮')
+  rendered.calls.length = 0
+  warmRetry.props.onClick()
+  assert.ok(rendered.calls.some((call) => call[0] === 'retryCatalog'))
+
+  rendered = renderRoleCard(makeCatalogRenderProjection({
+    status: 'error',
+    error: { kind: 'cold', code: 'catalog-cold-failure' },
+    hasLastGood: false,
+    groups: [],
+    actionable: false,
+  }))
+  refresh = rendered.nodes.find((node) => node.type === 'button' && node.props?.['data-catalog-refresh'])
+  assert.ok(refresh, '冷 error 必须有常驻手动刷新入口')
+  const coldText = textOfRendered(rendered)
+  const coldAlert = rendered.nodes.find((node) => node.props?.role === 'alert'
+    && collectRenderedText(node).includes(renderZh.catalogError))
+  assert.ok(coldAlert, '冷错误必须展示目录拉取失败')
+  assert.equal(coldText.includes(renderZh.catalogPossiblyExpired), false, '冷错误无旧值不得伪造过期旧值文案')
+  assert.ok(rendered.nodes.some((node) => node.type === 'button' && node.props?.['data-catalog-retry']))
+})
+
+await contractCase('client-card: 刷新目录归入摘要/详情操作组，不再独占目录行', async () => {
+  const list = renderRoleCard(makeCatalogRenderProjection())
+  const listRefresh = list.nodes.find((node) => node.props?.['data-catalog-refresh'])
+  assert.ok(listRefresh)
+  const listAncestors = ancestorOf(list, listRefresh)
+  assert.ok(listAncestors.some((node) => node.props?.className?.includes('dsh-rg-summaryActions')),
+    '列表刷新按钮必须位于摘要操作组')
+  assert.ok(listAncestors.some((node) => node.props?.className?.includes('dsh-rg-summaryLine')),
+    '列表刷新按钮必须与角色/目录摘要同一行容器')
+  assert.equal(listAncestors.some((node) => node.props?.className?.includes('dsh-rg-catalogBar')), false,
+    '不得再使用会留下独立空行的旧 catalogBar')
+  assert.equal(list.nodes.filter((node) => node.props?.['data-catalog-refresh']).length, 1)
+  const styles = readFileSync(fileURLToPath(new URL('../src/client/styles.js', import.meta.url)), 'utf8')
+  assert.ok(/\.dsh-rg-summaryActions\{[^}]*gap:12px/.test(styles), '状态徽标与刷新按钮必须有 12px 间距')
+
+  const detail = renderExpandedRoleCard(makeCatalogRenderProjection(), renderZh, 'analyst')
+  const detailRefresh = detail.nodes.find((node) => node.props?.['data-catalog-refresh'])
+  assert.ok(detailRefresh, '详情页保留同一个刷新入口')
+  assert.ok(ancestorOf(detail, detailRefresh).some((node) => node.props?.className?.includes('dsh-rg-detailBadges')),
+    '详情页刷新按钮必须归入角色徽标操作区')
+  assert.equal(detail.nodes.filter((node) => node.props?.['data-catalog-refresh']).length, 1)
+})
+
+await contractCase('client-card: 手动刷新中显示 loading，完成后恢复刷新目录，可再次刷新；失败保留错误', async () => {
+  const setup = await makeFreshCatalogControllerForContract()
+  const { controller, pending } = setup
+  try {
+    let rendered = renderWiredCard(controller)
+    let button = rendered.nodes.find((node) => node.props?.['data-catalog-refresh'])
+    const refreshPromise = button.props.onClick()
+    rendered = renderWiredCard(controller)
+    button = rendered.nodes.find((node) => node.props?.['data-catalog-refresh'])
+    assert.equal(button.props.disabled, false, '刷新中仍允许显式启动新一代，latest-wins 接管')
+    assert.equal(button.props['aria-busy'], 'true')
+    assert.ok(renderedTextOf(button).includes(renderZh.catalogRefreshing), '请求中必须明确显示刷新中')
+
+    const inFlightRefresh = button.props.onClick()
+    assert.equal(pending.length, 3, '在飞再次点击必须启动新 generation')
+    pending[1].resolve(cloneFixture(RG_CATALOG_RESPONSE_A))
+    await refreshPromise
+    pending[2].resolve(cloneFixture(RG_CATALOG_RESPONSE_B))
+    await inFlightRefresh
+    rendered = renderWiredCard(controller)
+    button = rendered.nodes.find((node) => node.props?.['data-catalog-refresh'])
+    assert.equal(button.props.disabled, false)
+    assert.equal(button.props['aria-busy'], 'false')
+    assert.ok(renderedTextOf(button).includes(renderZh.catalogRefresh), '完成后恢复最初的刷新目录')
+
+    const secondRefresh = button.props.onClick()
+    assert.equal(pending.length, 4, '成功后再次点击必须发起一个新请求')
+    rendered = renderWiredCard(controller)
+    button = rendered.nodes.find((node) => node.props?.['data-catalog-refresh'])
+    assert.equal(button.props.disabled, false)
+    assert.ok(renderedTextOf(button).includes(renderZh.catalogRefreshing))
+    pending[3].resolve(cloneFixture(RG_CATALOG_RESPONSE_A))
+    await secondRefresh
+    rendered = renderWiredCard(controller)
+    button = rendered.nodes.find((node) => node.props?.['data-catalog-refresh'])
+    assert.equal(button.props.disabled, false)
+    assert.ok(renderedTextOf(button).includes(renderZh.catalogRefresh))
+
+    controller.invalidateCatalog()
+    rendered = renderWiredCard(controller)
+    button = rendered.nodes.find((node) => node.props?.['data-catalog-refresh'])
+    assert.ok(renderedTextOf(button).includes(renderZh.catalogRefresh))
+
+    // 用手动刷新接管已排队的失效微任务，得到可精确 reject 的新一代。
+    rendered = renderWiredCard(controller)
+    button = rendered.nodes.find((node) => node.props?.['data-catalog-refresh'])
+    const failedRefresh = button.props.onClick()
+    const error = new Error('offline fixture failure')
+    error.code = 'catalog-warm-failure'
+    pending[4].reject(error)
+    await failedRefresh
+    rendered = renderWiredCard(controller)
+    button = rendered.nodes.find((node) => node.props?.['data-catalog-refresh'])
+    assert.equal(button.props.disabled, false)
+    assert.ok(renderedTextOf(button).includes(renderZh.catalogRefresh), '失败后刷新入口必须恢复')
+    assert.ok(rendered.nodes.some((node) => node.props?.role === 'alert'
+      && collectRenderedText(node).includes(renderZh.catalogWarmError)), '失败仍显示现有暖错误')
+  } finally {
+    setup.unsubscribe()
+    controller.dispose()
+  }
+})
+
+await contractCase('client-card 3.3b：partial 单 provider 可能过期、自动刷新降级仅在失败时显示，缺新字段夹具不报错', async () => {
+  const partial = makeCatalogRenderProjection({ partial: true, staleProviders: ['provider-p'] })
+  const rendered = renderRoleCard(partial)
+  const partialText = renderedTextOf({ props: { children: rendered.nodes } })
+  assert.ok(partialText.includes(renderZh.catalogPartial), 'partial 必须显示部分提供方不可用')
+  const expectedStale = renderZh.catalogProviderStale.replace('{provider}', 'provider-p')
+  assert.ok(partialText.includes(expectedStale), '单 provider stale 必须点名 provider-p 并标可能过期')
+  assert.ok(rendered.nodes.some((node) => node.props?.['data-provider-stale'] === 'provider-p'))
+  assert.equal(partialText.includes(renderZh.catalogPossiblyExpired), false, 'fresh partial 不应误报全局过期')
+  assert.equal(partialText.includes(renderZh.catalogAutoRefreshUnavailable), false, '自动刷新可用/默认不显示降级')
+
+  const degraded = renderRoleCard(makeCatalogRenderProjection({ autoRefreshAvailable: false }))
+  const degradedText = renderedTextOf({ props: { children: degraded.nodes } })
+  assert.ok(degradedText.includes(renderZh.catalogAutoRefreshUnavailable), '事件桥失败必须提示自动刷新不可用')
+  assert.ok(degraded.nodes.some((node) => node.props?.['data-auto-refresh-unavailable']))
+  assert.ok(degraded.nodes.some((node) => node.props?.['data-catalog-refresh']), '降级时手动刷新入口仍常驻')
+
+  const legacy = makeRenderProjection()
+  legacy.catalog = {
+    status: 'ready', partial: false,
+    groups: [{ id: 'qwen-token-plan-cn', name: 'Qwen', models: [{ id: 'qwen4-max', name: 'Max', available: true }] }],
+  }
+  let legacyRendered
+  assert.doesNotThrow(() => { legacyRendered = renderRoleCard(legacy) })
+  assert.ok(legacyRendered.nodes.some((node) => node.props?.['data-catalog-refresh']))
+  const legacyText = renderedTextOf({ props: { children: legacyRendered.nodes } })
+  assert.equal(legacyText.includes(renderZh.catalogAutoRefreshUnavailable), false, '缺新字段旧夹具不得误报降级')
+})
+
+await contractCase('client-card 3.3c：真实 controller 投影——fresh 补齐可用，stale/暖 error 旧缺口仍展示但补齐按钮真实 disabled', async () => {
+  const setup = await makeFreshPartialMergeSetup()
+  const { controller, face, pending } = setup
+  try {
+    const freshProjection = face.hooks.rolegroupCard.getSnapshot()
+    assert.equal(freshProjection.catalog.actionable, true)
+    assert.deepEqual(freshProjection.routeGaps.map((gap) => gap.toolName), ['reviewer', 'fallback'])
+    let rendered = renderRoleCard(freshProjection)
+    let fill = rendered.nodes.find((node) => node.type === 'button' && node.props?.['data-fill-routes'])
+    assert.ok(fill, 'fresh 有缺口时必须渲染补齐按钮')
+    assert.equal(fill.props.disabled, false, 'fresh 已确认 provider 的补齐按钮应可用')
+    fill.props.onClick()
+    assert.ok(rendered.calls.some((call) => call[0] === 'fillUnavailableRoutes'))
+
+    controller.invalidateCatalog()
+    const staleProjection = face.hooks.rolegroupCard.getSnapshot()
+    assert.equal(staleProjection.catalog.status, 'stale')
+    assert.equal(staleProjection.catalog.actionable, false)
+    assert.deepEqual(staleProjection.routeGaps.map((gap) => gap.toolName), ['reviewer', 'fallback'],
+      'stale 仍展示旧 last-good 的已确认缺口')
+    rendered = renderRoleCard(staleProjection)
+    fill = rendered.nodes.find((node) => node.type === 'button' && node.props?.['data-fill-routes'])
+    assert.ok(fill, 'stale 缺口旧值必须仍渲染按钮供用户看到禁用状态')
+    assert.equal(fill.props.disabled, true, 'stale 补齐按钮必须真实 disabled')
+    const staleText = renderedTextOf({ props: { children: rendered.nodes } })
+    assert.ok(staleText.includes(renderZh.catalogPossiblyExpired))
+    const staleRefresh = rendered.nodes.find((node) => node.type === 'button' && node.props?.['data-catalog-refresh'])
+    assert.ok(staleRefresh && staleRefresh.props.disabled === false, 'stale 手动刷新入口可用')
+
+    await flushMicrotasks()
+    assert.equal(pending.length, 3)
+    pending[2].resolve(cloneFixture(RG_CATALOG_WARM_ERROR_RESPONSE))
+    await flushMicrotasks()
+    const errorProjection = face.hooks.rolegroupCard.getSnapshot()
+    assert.equal(errorProjection.catalog.status, 'error')
+    assert.equal(errorProjection.catalog.actionable, false)
+    assert.deepEqual(errorProjection.routeGaps.map((gap) => gap.toolName), ['reviewer', 'fallback'])
+    rendered = renderRoleCard(errorProjection)
+    fill = rendered.nodes.find((node) => node.type === 'button' && node.props?.['data-fill-routes'])
+    assert.ok(fill)
+    assert.equal(fill.props.disabled, true, '暖 error 补齐按钮同样真实 disabled')
+    const errorText = renderedTextOf({ props: { children: rendered.nodes } })
+    assert.ok(errorText.includes(renderZh.catalogWarmError))
+    assert.ok(errorText.includes(renderZh.catalogPossiblyExpired))
+  } finally {
+    setup.unsubscribe()
+    controller.dispose()
+  }
 })
 
 ok('v0.15.2/host: reasoningEffort 空白串归一为缺省；genericPersona 已导出可作回退', async () => {
@@ -7099,7 +9268,8 @@ ok('v0.17/T4-1: 默认 7 张卡片、3 个 provider 组，每卡有 model；点�
   }
   const coder = selectors.find((node) => node.props['data-tool-name'] === 'coder')
   coder.props.onClick()
-  assert.deepEqual(calls, [['selectRole', 'coder']])
+  // 5.3 依据：进入详情页切换回 config，必须同时复位 stats/usage 两个 active 位。
+  assert.deepEqual(calls, [['selectRole', 'coder'], ['setStatsActive', false], ['setUsageActive', false]])
 
   const unknownProjection = makeRenderProjection()
   unknownProjection.rows.push({ toolName: 'custom_unknown', provider: 'ghost', model: 'm', summary: '', persona: '',
@@ -7163,7 +9333,8 @@ ok('v0.17/T4-3: 内置详情无删除；自定义详情只有一个删除，点�
     }
   }
   rendered.nodes.find((node) => node.props.className?.includes('dsh-rg-removeEditor')).props.onClick()
-  assert.deepEqual(rendered.calls, [['removeRole', 'custom_one']])
+  // 5.3 依据：删除自定义角色后 backToList 同步复位 stats/usage active 位。
+  assert.deepEqual(rendered.calls, [['removeRole', 'custom_one'], ['setStatsActive', false], ['setUsageActive', false]])
   rendered = renderRoleCard(projection)
   assert.ok(rendered.nodes.some((node) => node.props?.['data-role-card']), '删除自定义角色后必须回卡片列表')
   assert.equal(rendered.nodes.some((node) => node.props?.['data-role-detail']), false)
@@ -7609,13 +9780,14 @@ ok('v0.17/styles: 字号含 18，圆角严格落在 8/12/16/20/999，且无隐�
 
 await okAsync('client-index 门控时序：未 serve 不注册、serve 后 slots.inject 恰 1 次、use 参数为 id（v0.4/AC-19）', async () => {
   const srcMod = await import(new URL('../src/client/index.js', import.meta.url))
-  const calls = { localeRegister: [], effect: [], formGet: [], whileServed: [], slotsInject: [], slotsRegister: [] }
+  const calls = { localeRegister: [], effect: [], effectLabels: [], formGet: [], whileServed: [], slotsInject: [], slotsRegister: [], warnings: [] }
   const fakeCtx = {
+    logger: { warn: (message) => { calls.warnings.push(String(message)) } },
     locale: {
       bind: () => () => '',
       register: (...a) => { calls.localeRegister.push(a) },
     },
-    effect: (fn) => { calls.effect.push(fn); return fn() },
+    effect: (fn, label) => { calls.effect.push(fn); calls.effectLabels.push(label); return fn() },
     configForms: {
       // controller 构造即建快照 store（需 getSnapshot）并订阅 scope（需 subscribe 退订函数）
       get: (...a) => { calls.formGet.push(a); return { getSnapshot: () => ({ status: 'ready', value: undefined, revision: 0, writable: true }), subscribe: () => () => {} } },
@@ -7660,8 +9832,18 @@ await okAsync('client-index 门控时序：未 serve 不注册、serve 后 slots
   assert.ok(idxSrc.includes("name: 'settings.section.icon'"), 'icon 须注册进 settings.section.icon 槽位')
   assert.ok(idxSrc.includes("ctx.slots.inject('settings.section.icon'"), 'icon 必须等槽位声明后再注册（直接 register 会 throw）')
   assert.ok(/id:\s*'rolegroup'/.test(idxSrc), "icon 的 registration id 必须等于目标 section 的 id")
-  // ⑤ ctx.effect 恰 5 次（词典 + 导航图标 + controller + 独立 stats Remote + whileServed 门控），标签可辨
-  assert.equal(calls.effect.length, 5, 'ctx.effect 须被调用恰好 5 次（词典 + 导航图标 + controller + stats Remote + whileServed 门控）')
+  // ⑤ 5.2 新增独立「usage Remote」effect：精确 7 次（词典 + 导航图标 + controller + stats Remote + 目录事件桥 + usage Remote + whileServed 门控），标签逐项核对而非放宽上限。
+  assert.equal(calls.effect.length, 7, 'ctx.effect 须被调用恰好 7 次（词典 + 导航图标 + controller + 目录事件桥 + stats Remote + usage Remote + whileServed 门控）')
+  assert.deepEqual([...calls.effectLabels].sort(), [
+    'dsh-rolegroup: card controller',
+    'dsh-rolegroup: catalog events',
+    'dsh-rolegroup: dictionaries',
+    'dsh-rolegroup: settings nav icon',
+    'dsh-rolegroup: settings.section',
+    'dsh-rolegroup: stats remote',
+    'dsh-rolegroup: usage remote',
+  ], '七条 effect 标签必须精确包含目录事件桥与 usage Remote，而不是放宽上限')
+  assert.equal(calls.warnings.length, 6, '旧 fake ctx 缺 remote.$on/ctx.on 时六项独立 warn 降级且不抛')
   assert.ok(calls.localeRegister.length >= 1, '词典必须注册')
   await flushMicrotasks() // 等 icon effect 的失败分支落定再撤桩
   globalThis.__dshRgStubImport = prevLoader
@@ -7686,7 +9868,9 @@ await okAsync('client-index: 同 scope 两轮 apply/cleanup 后 listener=0，dis
       capturedController = undefined
       const cleanups = []
       const labels = []
+      const warnings = []
       const fakeCtx = {
+        logger: { warn: (message) => { warnings.push(String(message)) } },
         locale: { bind: () => () => '', register: () => () => {} },
         effect: (fn, label) => { labels.push(label); const cleanup = fn(); cleanups.push(cleanup); return cleanup },
         configForms: { get: () => scope, whileServed: () => () => {} },
@@ -7699,8 +9883,21 @@ await okAsync('client-index: 同 scope 两轮 apply/cleanup 后 listener=0，dis
       srcMod.apply(fakeCtx)
       await flushMicrotasks()
       assert.equal(scope.listenerCount(), 1, `第 ${round + 1} 轮 apply 只能有一个 scope listener`)
-      assert.equal(labels.length, 5)
+      // 5.2 新增独立「usage Remote」effect：精确 7 条（词典/图标/controller/stats/目录事件/usage Remote/whileServed）。
+      assert.equal(labels.length, 7)
       assert.ok(labels.includes('dsh-rolegroup: card controller'))
+      assert.ok(labels.includes('dsh-rolegroup: catalog events'))
+      assert.ok(labels.includes('dsh-rolegroup: usage remote'))
+      assert.deepEqual([...labels].sort(), [
+        'dsh-rolegroup: card controller',
+        'dsh-rolegroup: catalog events',
+        'dsh-rolegroup: dictionaries',
+        'dsh-rolegroup: settings nav icon',
+        'dsh-rolegroup: settings.section',
+        'dsh-rolegroup: stats remote',
+        'dsh-rolegroup: usage remote',
+      ])
+      assert.equal(warnings.length, 6, '缺 on/$on 的旧 fake ctx 只 warn 六项，不影响其它 effect')
       assert.ok(capturedController, 'stats mount 后应捕获本轮 controller')
       controllers.push(capturedController)
       capturedController.setStatsActive(true)
@@ -7718,6 +9915,182 @@ await okAsync('client-index: 同 scope 两轮 apply/cleanup 后 listener=0，dis
   } finally {
     RolegroupCardController.prototype.setStatsChannel = originalSetChannel
     globalThis.__dshRgStubImport = previousStub
+  }
+})
+
+// --- refresh-model-catalog-and-add-balances / 3.2：独立目录事件桥逐项降级与幂等清理 ---
+function makeCatalogEventBridgeProbe({
+  mode = 'ok',
+  targetEvent = null,
+  cleanupThrow = null,
+  omitRemoteOn = false,
+  omitCtxOn = false,
+} = {}) {
+  const warnings = []
+  const registrations = []
+  const offCalls = []
+  const remoteListeners = new Map()
+  const ctxListeners = new Map()
+  const register = (transport, event, callback) => {
+    registrations.push({ transport, event })
+    if (mode === 'no-disposer' && event === targetEvent) return undefined
+    if (mode === 'throw' && event === targetEvent) throw new Error(`subscribe ${event} exploded`)
+    if (mode === 'all-throw') throw new Error(`subscribe ${event} exploded`)
+    const map = transport === 'remote' ? remoteListeners : ctxListeners
+    map.set(event, callback)
+    return () => {
+      map.delete(event)
+      offCalls.push({ transport, event })
+      if (cleanupThrow === event) throw new Error(`cleanup ${event} exploded`)
+    }
+  }
+  const ctx = {
+    logger: { warn: (message) => { warnings.push(String(message)) } },
+  }
+  if (!omitRemoteOn) ctx.remote = { $on: (event, callback) => register('remote', event, callback) }
+  if (!omitCtxOn) ctx.on = (event, callback) => register('ctx', event, callback)
+  return { ctx, warnings, registrations, offCalls, remoteListeners, ctxListeners }
+}
+
+function makeBridgeProbeController() {
+  let catalogCalls = 0
+  const clientCtx = {
+    remote: {
+      models: {
+        catalog: async () => {
+          catalogCalls += 1
+          return { ok: true, value: { groups: [], failures: [] } }
+        },
+      },
+    },
+  }
+  const scope = makeFakeScope({ value: SECTION_ALL(), base: SECTION_ALL(), user: undefined })
+  const controller = new RolegroupCardController(scope, clientCtx)
+  return { controller, catalogCalls: () => catalogCalls }
+}
+
+await contractCase('client-index 3.2a：目录事件桥——五类 Remote 事件逐项 remote.$on，connection/reset 走 ctx.on；成功注册不显降级', async () => {
+  const indexModule = await import(new URL('../src/client/index.js', import.meta.url))
+  assert.equal(typeof indexModule.installCatalogEvents, 'function')
+  const probe = makeCatalogEventBridgeProbe()
+  const { controller, catalogCalls } = makeBridgeProbeController()
+  try {
+    const cleanup = indexModule.installCatalogEvents(probe.ctx, controller)
+    assert.equal(typeof cleanup, 'function')
+    assert.deepEqual(probe.registrations, RG_CATALOG_EVENT_NAMES.map((item) => ({
+      transport: item.transport, event: item.event,
+    })), '六项订阅必须逐项注册到对应 transport，顺序与名称精确')
+    assert.equal(probe.remoteListeners.size, 5)
+    assert.equal(probe.ctxListeners.size, 1)
+    assert.deepEqual([...probe.remoteListeners.keys()], RG_CATALOG_EVENT_NAMES
+      .filter((item) => item.transport === 'remote').map((item) => item.event))
+    assert.deepEqual([...probe.ctxListeners.keys()], ['connection/reset'])
+    assert.equal(probe.warnings.length, 0, '全部注册成功不得因实机投递未验证而 warn/降级')
+    assert.deepEqual(controller.catalogEventFailures, [])
+    assert.equal(controller.projection().catalog.autoRefreshAvailable, true)
+
+    for (const item of RG_CATALOG_EVENT_NAMES) {
+      const map = item.transport === 'remote' ? probe.remoteListeners : probe.ctxListeners
+      map.get(item.event)()
+    }
+    assert.equal(controller.catalogInvalidation, RG_CATALOG_EVENT_NAMES.length,
+      '每个事件回调都必须经 controller.invalidateCatalog 推进失效')
+    cleanup()
+    assert.equal(probe.remoteListeners.size, 0, 'cleanup 后 remote listener=0')
+    assert.equal(probe.ctxListeners.size, 0, 'cleanup 后 ctx listener=0')
+    assert.equal(probe.offCalls.length, 6)
+    cleanup()
+    assert.equal(probe.offCalls.length, 6, '重复 cleanup 必须幂等、不得重复退订')
+    assert.equal(catalogCalls(), 0, '事件桥挂载本身不得触发目录查询')
+    await controller.retryCatalog()
+    assert.equal(catalogCalls(), 1, '失败/成功桥都不影响常驻手动刷新')
+  } finally {
+    controller.dispose()
+  }
+})
+
+await contractCase('client-index 3.2b：逐一模拟六项事件缺席或抛错——其余五项工作、只 warn、自动刷新降级且 cleanup listener=0', async () => {
+  const indexModule = await import(new URL('../src/client/index.js', import.meta.url))
+  for (const item of RG_CATALOG_EVENT_NAMES) {
+    for (const mode of ['no-disposer', 'throw']) {
+      const probe = makeCatalogEventBridgeProbe({ mode, targetEvent: item.event })
+      const { controller, catalogCalls } = makeBridgeProbeController()
+      try {
+        const cleanup = indexModule.installCatalogEvents(probe.ctx, controller)
+        assert.equal(typeof cleanup, 'function', `${item.event}/${mode}: 不得抛`)
+        assert.equal(probe.warnings.length, 1, `${item.event}/${mode}: 只 warn 一次`)
+        assert.ok(probe.warnings[0].includes(item.event), `${item.event}/${mode}: warn 点名事件`)
+        assert.ok(probe.warnings[0].includes('automatic catalog refresh unavailable'), `${item.event}/${mode}: warn 明说自动刷新不可用`)
+        assert.deepEqual(controller.catalogEventFailures, [item.event])
+        assert.equal(controller.projection().catalog.autoRefreshAvailable, false,
+          `${item.event}/${mode}: 向 controller/UI 暴露自动刷新不可用`)
+        assert.equal(probe.remoteListeners.size + probe.ctxListeners.size, 5,
+          `${item.event}/${mode}: 其余五个监听必须仍在册`)
+
+        const handlers = []
+        for (const expected of RG_CATALOG_EVENT_NAMES) {
+          if (expected.event === item.event) {
+            const failedMap = expected.transport === 'remote' ? probe.remoteListeners : probe.ctxListeners
+            assert.equal(failedMap.has(expected.event), false)
+            continue
+          }
+          const map = expected.transport === 'remote' ? probe.remoteListeners : probe.ctxListeners
+          assert.equal(map.has(expected.event), true, `${item.event}/${mode}: 缺失 ${expected.event}`)
+          handlers.push(map.get(expected.event))
+        }
+        for (const handler of handlers) handler()
+        assert.equal(controller.catalogInvalidation, 5, `${item.event}/${mode}: 其余五个事件仍触发失效`)
+        assert.equal(catalogCalls(), 0, '事件桥注册不自动请求目录')
+        await controller.retryCatalog()
+        assert.equal(catalogCalls(), 1, `${item.event}/${mode}: 手动刷新仍可用`)
+
+        cleanup()
+        assert.equal(probe.remoteListeners.size + probe.ctxListeners.size, 0)
+        assert.equal(probe.offCalls.length, 5)
+        cleanup()
+        assert.equal(probe.offCalls.length, 5, `${item.event}/${mode}: cleanup 幂等`)
+        assert.equal(probe.warnings.length, 1)
+      } finally {
+        controller.dispose()
+      }
+    }
+  }
+})
+
+await contractCase('client-index 3.2c：旧 ctx 缺 remote.$on/ctx.on 不抛不回收其它能力；清理抛错仍处理其余退订', async () => {
+  const indexModule = await import(new URL('../src/client/index.js', import.meta.url))
+  const legacyProbe = makeCatalogEventBridgeProbe({ omitRemoteOn: true, omitCtxOn: true })
+  const old = makeBridgeProbeController()
+  try {
+    let cleanup
+    assert.doesNotThrow(() => { cleanup = indexModule.installCatalogEvents(legacyProbe.ctx, old.controller) })
+    assert.equal(legacyProbe.warnings.length, 6, '缺 on/$on 时六项逐项 warn，不抛')
+    assert.deepEqual(old.controller.catalogEventFailures, RG_CATALOG_EVENT_NAMES.map((item) => item.event))
+    assert.equal(old.controller.projection().catalog.autoRefreshAvailable, false)
+    assert.equal(legacyProbe.offCalls.length, 0)
+    assert.doesNotThrow(() => cleanup())
+    assert.doesNotThrow(() => cleanup())
+    await old.controller.retryCatalog()
+    assert.equal(old.catalogCalls(), 1, '旧宿主无事件也能手动刷新目录')
+  } finally {
+    old.controller.dispose()
+  }
+
+  const probe = makeCatalogEventBridgeProbe({ cleanupThrow: 'llm/models-updated' })
+  const noisy = makeBridgeProbeController()
+  try {
+    const cleanup = indexModule.installCatalogEvents(probe.ctx, noisy.controller)
+    cleanup()
+    assert.equal(probe.remoteListeners.size + probe.ctxListeners.size, 0,
+      '一个退订器抛错不得阻断其余五个清理')
+    assert.equal(probe.offCalls.length, 6)
+    assert.equal(probe.warnings.length, 1)
+    assert.ok(probe.warnings[0].includes('cleanup') && probe.warnings[0].includes('llm/models-updated'))
+    cleanup()
+    assert.equal(probe.offCalls.length, 6, '清理报错后再次 cleanup 仍幂等')
+    assert.equal(probe.warnings.length, 1)
+  } finally {
+    noisy.controller.dispose()
   }
 })
 
@@ -8562,8 +10935,15 @@ await okAsync('stats T2/AC-23/24：共享 src-json descriptor 深值恒等、冻
   const bundle = readFileSync(fileURLToPath(new URL('../lib/client.js', import.meta.url)), 'utf8')
   for (const [name, text] of Object.entries({ contractSrc, remoteSrc, clientSrc, bundle })) {
     assert.ok(!text.includes('createTypertRemoteInfo'), `${name} 禁用 createTypertRemoteInfo`)
-    assert.ok(!/mode:\s*['"]strict['"]/.test(text), `${name} 禁用 strict result`)
     assert.ok(!/from\s+['"]zod['"]|require\(['"]zod['"]\)/.test(text), `${name} 禁用 zod`)
+  }
+  for (const [name, text] of Object.entries({ contractSrc, remoteSrc })) {
+    assert.ok(!/mode:\s*['"]strict['"]/.test(text), `${name} 禁用 strict result`)
+  }
+  // 6.2 实机发现：Client 要求 usage 的 metadata 输入必须是 strict codec；这与“result 禁用 strict”
+  // 不冲突。clientSrc/bundle 继续禁止 strict result，但允许 metadata 参数的严格解析器。
+  for (const [name, text] of Object.entries({ clientSrc, bundle })) {
+    assert.ok(!/result:\s*\{[^}]*mode:\s*['"]strict['"]/.test(text), `${name} 禁用 strict result；仅输入参数可 strict`)
   }
   assert.equal(contractSrc.match(/'rolegroupStats\/read'/g)?.length, 1, '正式 endpoint 字面量只能出现一次')
   assert.ok(remoteSrc.includes("resolveDeploymentModule(ctx, '@deepseek-ai/dsh-typert-protocol')"))
@@ -8986,22 +11366,29 @@ await okAsync('stats T3a/AC-31/39：双 button tab、panel 关系、左右键与
   const projection = statsProjectionForRender()
   let rendered = renderRoleCard(projection)
   let tabs = rendered.nodes.filter((node) => node.props?.role === 'tab')
-  assert.equal(tabs.length, 2)
+  // 5.3 依据：tab 固定为 config/stats/usage 三项（同一数组生成按钮），保留原 stats 双 tab 行为并新增第三项。
+  assert.equal(tabs.length, 3)
+  assert.deepEqual(tabs.map((node) => node.props.id), ['dsh-rg-tab-config', 'dsh-rg-tab-stats', 'dsh-rg-tab-usage'])
   const tablist = rendered.nodes.find((node) => node.props?.role === 'tablist')
   assert.equal(tablist.props['aria-label'], renderZh.statsTablistAria)
   let configTab = tabs.find((node) => node.props.id === 'dsh-rg-tab-config')
   let statsTab = tabs.find((node) => node.props.id === 'dsh-rg-tab-stats')
+  const usageTab = tabs.find((node) => node.props.id === 'dsh-rg-tab-usage')
   assert.equal(configTab.type, 'button')
   assert.equal(statsTab.type, 'button')
+  assert.equal(usageTab.type, 'button')
   assert.equal(configTab.props['aria-selected'], 'true')
   assert.equal(statsTab.props['aria-selected'], 'false')
+  assert.equal(usageTab.props['aria-selected'], 'false')
   assert.equal(configTab.props.tabIndex, 0)
   assert.equal(statsTab.props.tabIndex, -1)
+  assert.equal(usageTab.props.tabIndex, -1)
   assert.ok(rendered.nodes.some((node) => node.props?.role === 'tabpanel'
     && node.props.id === configTab.props['aria-controls'] && node.props['aria-labelledby'] === configTab.props.id))
 
   statsTab.props.onClick()
-  assert.deepEqual(rendered.calls, [['setStatsActive', true]])
+  // 5.3 依据：切 tab 同时设置两个 active 位——stats=true，usage=false。
+  assert.deepEqual(rendered.calls, [['setStatsActive', true], ['setUsageActive', false]])
   rendered = renderRoleCard(projection)
   statsTab = rendered.nodes.find((node) => node.props.id === 'dsh-rg-tab-stats')
   assert.equal(statsTab.props['aria-selected'], 'true')
@@ -9327,6 +11714,2875 @@ await okAsync('stats polish：固定 now 的相对时间、跨年日期与完整
   assert.ok(!allText.includes(cases[0].value) && !allText.includes(STATS_EPOCH), '完整 ISO 只能留在 title，不占布局')
 })
 
+// --- refresh-model-catalog-and-add-balances / 1.3：usage 共享契约失败断言（对旧实现验红，保留至 4.x 实现） ---
+// 契约模块 lib/usage-contract.js 尚不存在；断言必须在旧实现上具名变红，且不实现 Host/Client。
+const RG_USAGE_ENDPOINT_ID = 'dsh-rolegroup#rolegroupUsage/read'
+
+await contractCase('usage 契约 1.3a：共享冻结 descriptor 与只读 Remote 身份（dsh-rolegroup#rolegroupUsage/read）', async () => {
+  const mod = await import('../lib/usage-contract.js')
+  assert.equal(mod.USAGE_REMOTE_PACKAGE, 'dsh-rolegroup')
+  // 部署树 dsh-typert-registry/src/service.ts 按 Host package#face 与 Client package 查重；
+  // stats 已占用 dsh-rolegroup，故 contribution.package 独立为 dsh-rolegroup-usage（descriptor.id 前缀仍不变）。
+  assert.equal(mod.USAGE_CONTRIBUTION_PACKAGE, 'dsh-rolegroup-usage')
+  assert.equal(mod.USAGE_SERVICE_KEY, 'rolegroupUsage')
+  assert.equal(mod.USAGE_REMOTE_NAMESPACE, 'rolegroupUsage')
+  assert.equal(mod.USAGE_REMOTE_METHOD, 'read')
+  assert.equal(mod.USAGE_REMOTE_ENDPOINT, 'rolegroupUsage/read')
+  assert.equal(mod.USAGE_REMOTE_ENDPOINT_ID, RG_USAGE_ENDPOINT_ID)
+  assert.equal(typeof mod.createUsageDescriptor, 'function')
+  assert.equal(typeof mod.createUsageHostContribution, 'function')
+  assert.equal(typeof mod.createUsageRemoteContribution, 'function')
+
+  const descriptor = mod.createUsageDescriptor()
+  assert.equal(descriptor.id, RG_USAGE_ENDPOINT_ID)
+  assert.equal(descriptor.service, 'rolegroupUsage')
+  assert.equal(descriptor.namespace, 'rolegroupUsage')
+  assert.equal(descriptor.method, 'read')
+  assert.deepEqual(descriptor.invocation, { kind: 'direct' })
+  assert.equal(descriptor.parameters.length, 1)
+  assert.deepEqual(Object.keys(descriptor.parameters[0]).sort(), ['codec', 'name', 'source', 'strictCodec', 'wire'])
+  assert.equal(descriptor.parameters[0].name, 'client')
+  assert.equal(descriptor.parameters[0].wire, 'client')
+  assert.equal(descriptor.parameters[0].source, 'json')
+  assert.equal(descriptor.parameters[0].codec.mode, 'strict',
+    'Client requireStrictInputs 会拒绝 src-json 参数；result 才是 src-json')
+  assert.equal(descriptor.parameters[0].strictCodec, descriptor.parameters[0].codec)
+  assert.deepEqual(descriptor.result, { mode: 'src-json' })
+  assert.ok(Array.isArray(descriptor.parameters))
+  assert.deepEqual(Object.keys(descriptor).sort(), [
+    'id', 'invocation', 'method', 'namespace', 'parameters', 'result', 'service',
+  ])
+  assert.equal(mod.createUsageDescriptor(), descriptor, 'descriptor 必须共享同一个冻结对象')
+  for (const value of [descriptor, descriptor.invocation, descriptor.parameters, descriptor.parameters[0],
+    descriptor.parameters[0].codec, descriptor.result]) {
+    assert.equal(Object.isFrozen(value), true, 'descriptor 及其嵌套集合必须冻结')
+  }
+  assert.equal(JSON.stringify(descriptor).includes('credential'), false)
+  assert.equal(JSON.stringify(descriptor).includes('apiKey'), false)
+  assert.equal(JSON.stringify(descriptor).includes(RG_USAGE_SECRET_SENTINEL), false)
+
+  const host = mod.createUsageHostContribution()
+  const remote = mod.createUsageRemoteContribution()
+  assert.deepEqual(remote, { package: 'dsh-rolegroup-usage', descriptors: [descriptor] })
+  assert.equal(host.package, 'dsh-rolegroup-usage')
+  assert.equal(host.face, 'host')
+  assert.deepEqual(host.schemas, [])
+  assert.deepEqual(host.model, { services: [], events: [], objects: [] })
+  assert.deepEqual(host.invocations, remote.descriptors)
+  assert.equal(host.invocations[0], descriptor, 'host/client 必须共用同一冻结 descriptor')
+  assert.equal(remote.descriptors[0], descriptor)
+  for (const value of [host, host.invocations, remote, remote.descriptors]) {
+    assert.equal(Object.isFrozen(value), true)
+  }
+  assertNoUsageSecret(JSON.stringify({ descriptor, host, remote }), 'usage descriptor/contributions')
+})
+
+await contractCase('usage 契约 1.3b：provider 白名单与五类 tagged union 判别字段（usage-windows/wallets/unconfigured/unsupported/error）', async () => {
+  const mod = await import('../lib/usage-contract.js')
+  assert.deepEqual(mod.USAGE_PROVIDER_IDS, ['opencode-go', 'deepseek-account'])
+  assert.equal(Object.isFrozen(mod.USAGE_PROVIDER_IDS), true)
+  assert.deepEqual(mod.USAGE_KINDS, ['usage-windows', 'wallets', 'unconfigured', 'unsupported', 'error'])
+  assert.equal(Object.isFrozen(mod.USAGE_KINDS), true)
+  assert.deepEqual(mod.USAGE_WINDOW_IDS, ['rolling', 'weekly', 'monthly'])
+  assert.equal(Object.isFrozen(mod.USAGE_WINDOW_IDS), true)
+  assert.deepEqual(mod.USAGE_WINDOW_STATUSES, ['ok', 'rate-limited'])
+  assert.equal(Object.isFrozen(mod.USAGE_WINDOW_STATUSES), true)
+  assert.deepEqual(mod.USAGE_WALLET_KINDS, ['recharge', 'bonus'])
+  assert.equal(Object.isFrozen(mod.USAGE_WALLET_KINDS), true)
+  assert.deepEqual(mod.USAGE_UNCONFIGURED_REASONS, ['missing-profile', 'missing-credentials'])
+  assert.equal(Object.isFrozen(mod.USAGE_UNCONFIGURED_REASONS), true)
+  assert.deepEqual(mod.USAGE_UNSUPPORTED_REASONS, ['current-auth-not-queryable'])
+  assert.equal(Object.isFrozen(mod.USAGE_UNSUPPORTED_REASONS), true)
+  assert.equal(mod.USAGE_PROVIDER_IDS.includes('qwen-token-plan-cn'), false, 'Qwen 不得进入支持清单')
+  assert.equal(mod.USAGE_PROVIDER_IDS.includes('deepseek-official'), false, 'deepseek-official 不得进入支持清单')
+  assert.deepEqual(Object.keys(RG_USAGE_KIND_FIELDS).sort(), [...mod.USAGE_KINDS].sort())
+  assert.deepEqual(mod.USAGE_PROVIDER_IDS, [...RG_USAGE_PROVIDER_IDS])
+  assert.deepEqual(mod.USAGE_KINDS, [...RG_USAGE_KINDS])
+
+  validateUsagePayloadFixture(RG_USAGE_SUCCESS_PAYLOAD)
+  for (const item of RG_USAGE_ERROR_CASES) validateUsagePayloadFixture({ version: 1, providers: [item.entry] })
+  for (const entry of RG_USAGE_UNCONFIGURED_ENTRIES) validateUsagePayloadFixture({ version: 1, providers: [entry] })
+  validateUsagePayloadFixture({ version: 1, providers: [RG_USAGE_UNSUPPORTED_ENTRY] })
+  assert.deepEqual(Object.keys(RG_USAGE_KIND_FIELDS), ['usage-windows', 'wallets', 'unconfigured', 'unsupported', 'error'])
+})
+
+await contractCase('usage 契约 1.3c：安全错误不含 secret——401/403/429/timeout 固定 code 并与窗口 rate-limited 区分', async () => {
+  const mod = await import('../lib/usage-contract.js')
+  assert.deepEqual(mod.USAGE_ERROR_CODES, [
+    'invalid-key', 'no-entitlement', 'query-rate-limited', 'timeout',
+    'invalid-response', 'network', 'unavailable',
+  ])
+  assert.equal(Object.isFrozen(mod.USAGE_ERROR_CODES), true)
+  const mapping = RG_USAGE_ERROR_CASES.map((item) => [item.status, item.code])
+  assert.deepEqual(mapping, [
+    [401, 'invalid-key'],
+    [403, 'no-entitlement'],
+    [429, 'query-rate-limited'],
+    [null, 'timeout'],
+  ])
+  for (const item of RG_USAGE_ERROR_CASES) {
+    validateUsageEntryFixture(item.entry)
+    assert.equal(item.entry.kind, 'error')
+    assert.equal(item.entry.error.code, item.code)
+    assert.equal(mod.USAGE_ERROR_CODES.includes(item.entry.error.code), true)
+    assert.deepEqual(Object.keys(item.entry.error).sort(), ['code', 'message'])
+    assert.equal(typeof item.entry.error.message, 'string')
+    assert.ok(item.entry.error.message.length > 0)
+    assertNoUsageSecret(item.entry, `安全错误 ${item.code}`)
+  }
+  assert.equal(new Set(mapping.map((pair) => pair[1])).size, mapping.length, '四种失败 code 必须互不相同')
+  assert.equal(JSON.stringify(RG_USAGE_ERROR_CASES).includes(RG_USAGE_SECRET_SENTINEL), false)
+  assert.throws(() => assertNoUsageSecret({ error: { code: 'invalid-key', message: RG_USAGE_SECRET_SENTINEL } }),
+    /secret/i, 'secret 扫描必须有证伪力')
+  assert.equal(RG_USAGE_ERROR_CASES[2].code, 'query-rate-limited')
+  assert.equal(RG_USAGE_WINDOW_ENTRY.kind, 'usage-windows')
+  assert.equal(RG_USAGE_WINDOW_ENTRY.windows[1].status, 'rate-limited')
+  assert.notEqual(RG_USAGE_ERROR_CASES[2].code, RG_USAGE_WINDOW_ENTRY.windows[1].status,
+    '整请求 429 与窗口 rate-limited 不得混为同一表达')
+  assert.equal(mod.USAGE_WINDOW_STATUSES.includes('query-rate-limited'), false)
+  assert.equal(mod.USAGE_KINDS.includes('rate-limited'), false)
+  assertNoUsageSecret(JSON.stringify(mod.createUsageDescriptor()), 'usage descriptor')
+})
+
+await contractCase('usage 契约 1.3d：OpenCode fixture 区分已用百分比、剩余比例、重置时间与窗口 rate-limited', async () => {
+  const mod = await import('../lib/usage-contract.js')
+  validateUsagePayloadFixture(RG_USAGE_SUCCESS_PAYLOAD)
+  assert.deepEqual(mod.USAGE_WINDOW_IDS, ['rolling', 'weekly', 'monthly'])
+  assert.deepEqual(mod.USAGE_WINDOW_STATUSES, ['ok', 'rate-limited'])
+  const windows = RG_USAGE_WINDOW_ENTRY.windows
+  assert.equal(RG_USAGE_WINDOW_ENTRY.provider, 'opencode-go')
+  assert.equal(RG_USAGE_WINDOW_ENTRY.kind, 'usage-windows')
+  assert.deepEqual(windows.map((window) => window.window), ['rolling', 'weekly', 'monthly'])
+  assert.deepEqual(windows.map((window) => window.status), ['ok', 'rate-limited', 'ok'])
+  assert.deepEqual(windows.map((window) => window.percent), [30, 100, 50], 'percent 是已用百分比')
+  assert.deepEqual(windows.map((window) => remainingPercentOfUsageWindow(window)), [70, 0, 50],
+    '剩余比例由 100 - percent 推导，不得与已用百分比混淆')
+  assert.deepEqual(windows.map((window) => window.resetsAt), [
+    '2026-11-21T15:00:00.000Z',
+    '2026-11-23T00:00:00.000Z',
+    '2026-12-01T00:00:00.000Z',
+  ])
+  assert.equal(windows[0].percent === 30 && remainingPercentOfUsageWindow(windows[0]) === 70, true)
+  assert.equal(windows[1].status, 'rate-limited', 'weekly 窗口限流状态必须可区分')
+  assert.equal(remainingPercentOfUsageWindow(windows[1]), 0)
+  assert.equal(remainingPercentOfUsageWindow({ percent: null }), null, '未知 percent 不得写成 0/100')
+  assert.equal(remainingPercentOfUsageWindow({}), null)
+  assert.deepEqual(RG_OPENCODE_USAGE_DOC_RESPONSE.usage.rolling, {
+    status: 'ok', percent: 30, resetsAt: '2026-11-21T15:00:00.000Z',
+  })
+  assert.deepEqual(RG_OPENCODE_USAGE_DOC_RESPONSE.usage.weekly, {
+    status: 'rate-limited', percent: 100, resetsAt: '2026-11-23T00:00:00.000Z',
+  })
+  assert.deepEqual(RG_OPENCODE_USAGE_DOC_RESPONSE.usage.monthly, {
+    status: 'ok', percent: 50, resetsAt: '2026-12-01T00:00:00.000Z',
+  })
+})
+
+await contractCase('usage 契约 1.3e：DeepSeek 多币种钱包保留 wallet/currency/balance 字符串（尾零/高精度/新币种）', async () => {
+  const mod = await import('../lib/usage-contract.js')
+  validateUsagePayloadFixture(RG_USAGE_SUCCESS_PAYLOAD)
+  assert.deepEqual(mod.USAGE_WALLET_KINDS, ['recharge', 'bonus'])
+  assert.equal(mod.USAGE_PROVIDER_IDS.includes('deepseek-account'), true)
+  const entry = RG_USAGE_WALLET_ENTRY
+  assert.equal(entry.provider, 'deepseek-account')
+  assert.equal(entry.kind, 'wallets')
+  assert.deepEqual(entry.wallets, [
+    { wallet: 'recharge', currency: 'CNY', balance: '500.0000' },
+    { wallet: 'recharge', currency: 'USD', balance: '12345678901234567890.12345678901234567890' },
+    { wallet: 'bonus', currency: 'CNY', balance: '12.3400' },
+    { wallet: 'bonus', currency: 'USD', balance: '0E-16' },
+  ])
+  assert.deepEqual(entry.wallets.map((wallet) => wallet.wallet), ['recharge', 'recharge', 'bonus', 'bonus'])
+  assert.deepEqual(entry.wallets.map((wallet) => wallet.currency), ['CNY', 'USD', 'CNY', 'USD'])
+  for (const wallet of entry.wallets) {
+    assert.equal(typeof wallet.currency, 'string')
+    assert.equal(typeof wallet.balance, 'string', '余额必须保持服务端字符串，不转数字')
+  }
+  assert.ok(JSON.stringify(entry).includes('"500.0000"'), '尾零必须逐字保留')
+  assert.ok(JSON.stringify(entry).includes('"12345678901234567890.12345678901234567890"'), '高精度大数不得被改写')
+  assert.ok(JSON.stringify(entry).includes('"0E-16"'), '指数写法不得被数值化')
+  assert.ok(JSON.stringify(entry).includes('"12.3400"'), '奖励钱包尾零必须逐字保留')
+
+  const extra = validateUsagePayloadFixture({
+    version: 1,
+    providers: [{
+      provider: 'deepseek-account',
+      kind: 'wallets',
+      queriedAt: RG_USAGE_QUERIED_AT,
+      wallets: [RG_DEEPSEEK_EXTRA_CURRENCY_WALLET],
+    }],
+  })
+  assert.deepEqual(extra.providers[0].wallets, [
+    { wallet: 'recharge', currency: 'EUR', balance: '1234.5600' },
+  ], '新增币种不得被白名单过滤或改写')
+})
+
+// --- refresh-model-catalog-and-add-balances / 4.1：usage 契约、Remote 与独立安装 ---
+const usageContract = await import('../lib/usage-contract.js')
+const usageRemote = await import('../lib/usage-remote.js')
+const usageHost = await import('../lib/usage-host.js')
+const RG_USAGE_CLIENT_METADATA = Object.freeze({ version: '0.18.0', locale: 'zh-CN', timezoneOffsetSeconds: 28800 })
+
+class RGUsageFakeRemoteError extends Error {
+  constructor(code, message, details) {
+    super(message)
+    this.name = 'RemoteError'
+    this.code = code
+    this.details = details
+    this.isDSHRemoteError = true
+  }
+}
+
+class RGUsageFakeTypertService {
+  constructor(ctx, serviceKey) {
+    this.ctx = ctx
+    this.name = serviceKey
+    this.typertRemote = { service: this, serviceKey, namespace: serviceKey }
+    ctx?.provide?.(serviceKey, this)
+  }
+}
+
+async function makeUsageRemoteServiceClassForTest() {
+  const loader = {
+    import: async (specifier) => (specifier === '@deepseek-ai/dsh-typert-protocol'
+      ? { TypertRemoteService: RGUsageFakeTypertService, RemoteError: RGUsageFakeRemoteError }
+      : undefined),
+    entries: () => [],
+  }
+  return usageRemote.createUsageRemoteServiceClass({ get: (name) => (name === 'loader' ? loader : undefined) })
+}
+
+function makeUsageRemoteInstallEnv({ typertPresent = true, protocolPresent = true, registerThrows = false } = {}) {
+  const warnings = []
+  const active = new Map()
+  const contributions = []
+  const provided = new Map()
+  const registry = {
+    register(contribution) {
+      contributions.push(contribution)
+      if (registerThrows) throw new Error(`usage register exploded ${RG_USAGE_SECRET_SENTINEL}`)
+      for (const invocation of contribution.invocations) active.set(invocation.id, invocation)
+      let disposed = false
+      return () => {
+        if (disposed) return
+        disposed = true
+        for (const invocation of contribution.invocations) active.delete(invocation.id)
+      }
+    },
+  }
+  const loader = {
+    import: async (specifier) => (specifier === '@deepseek-ai/dsh-typert-protocol' && protocolPresent
+      ? { TypertRemoteService: RGUsageFakeTypertService, RemoteError: RGUsageFakeRemoteError }
+      : undefined),
+    entries: () => [],
+  }
+  const ctx = {
+    logger: { warn: (message) => { warnings.push(String(message)) } },
+    get(name) {
+      if (provided.has(name)) return provided.get(name)
+      if (name === 'typert') return typertPresent ? registry : undefined
+      if (name === 'loader') return loader
+      return undefined
+    },
+    plugin(plugin) {
+      const fiberCleanups = []
+      let cleanupTask
+      const dispose = () => {
+        cleanupTask ??= (async () => {
+          for (const cleanup of fiberCleanups.splice(0).reverse()) await cleanup?.()
+        })()
+        return cleanupTask
+      }
+      const childCtx = Object.create(ctx)
+      childCtx.provide = (name, value) => {
+        provided.set(name, value)
+        const cleanup = () => { if (provided.get(name) === value) provided.delete(name) }
+        fiberCleanups.push(cleanup)
+        return cleanup
+      }
+      const started = Promise.resolve().then(() => plugin.apply(childCtx)).then((cleanup) => {
+        fiberCleanups.push(cleanup)
+      }).catch(async (error) => {
+        await dispose()
+        throw error
+      })
+      return {
+        dispose,
+        then: (onFulfilled, onRejected) => started.then(() => undefined).then(onFulfilled, onRejected),
+      }
+    },
+  }
+  return { ctx, registry, warnings, active, contributions, provided }
+}
+
+await contractCase('usage 4.1a：独立 contribution package=dsh-rolegroup-usage 避开 stats 查重，descriptor/参数精确冻结', async () => {
+  assert.equal(usageContract.USAGE_REMOTE_PACKAGE, 'dsh-rolegroup')
+  assert.equal(usageContract.USAGE_CONTRIBUTION_PACKAGE, 'dsh-rolegroup-usage')
+  const descriptor = usageContract.createUsageDescriptor()
+  assert.equal(descriptor.id, 'dsh-rolegroup#rolegroupUsage/read')
+  const parameter = descriptor.parameters[0]
+  assert.deepEqual(Object.keys(parameter).sort(), ['codec', 'name', 'source', 'strictCodec', 'wire'])
+  assert.equal(parameter.name, 'client')
+  assert.equal(parameter.wire, 'client')
+  assert.equal(parameter.source, 'json')
+  assert.equal(parameter.codec.mode, 'strict')
+  assert.equal(parameter.strictCodec, parameter.codec)
+  assert.equal(parameter.codec.typeSymbol, 'dsh-rolegroup/usage#UsageClientMetadata')
+  assert.deepEqual(parameter.codec.jsonSchema.required, ['version', 'locale', 'timezoneOffsetSeconds'])
+  assert.equal(parameter.codec.jsonSchema.additionalProperties, false)
+  assert.deepEqual(descriptor.result, { mode: 'src-json' })
+  const host = usageContract.createUsageHostContribution()
+  const remote = usageContract.createUsageRemoteContribution()
+  assert.equal(host.package, 'dsh-rolegroup-usage')
+  assert.equal(remote.package, 'dsh-rolegroup-usage')
+  assert.equal(host.invocations[0], descriptor)
+  assert.equal(remote.descriptors[0], descriptor)
+  for (const value of [descriptor, descriptor.parameters, descriptor.parameters[0],
+    descriptor.parameters[0].codec, host, remote]) {
+    assert.equal(Object.isFrozen(value), true)
+  }
+  // 输入校验：只允许三字段展示元数据，任何 credential/token/apiKey/路由字段都拒绝。
+  assert.equal(usageContract.isValidUsageClientMetadata(RG_USAGE_CLIENT_METADATA), true)
+  for (const bad of [
+    null, [], {}, { ...RG_USAGE_CLIENT_METADATA, credential: 'x' },
+    { ...RG_USAGE_CLIENT_METADATA, token: 'x' }, { ...RG_USAGE_CLIENT_METADATA, apiKey: 'x' },
+    { ...RG_USAGE_CLIENT_METADATA, route: 'p/m' }, { version: '', locale: 'zh', timezoneOffsetSeconds: 0 },
+    { version: '1', locale: '', timezoneOffsetSeconds: 0 },
+    { version: '1', locale: 'en', timezoneOffsetSeconds: Number.NaN },
+    { version: '1', locale: 'en', timezoneOffsetSeconds: Number.POSITIVE_INFINITY },
+  ]) assert.equal(usageContract.isValidUsageClientMetadata(bad), false, JSON.stringify(bad))
+  const schema = parameter.codec.create()
+  assert.deepEqual(schema.parse(RG_USAGE_CLIENT_METADATA), RG_USAGE_CLIENT_METADATA)
+  assert.notEqual(schema.parse(RG_USAGE_CLIENT_METADATA), RG_USAGE_CLIENT_METADATA, '解析返回归一化副本，不复用调用方对象')
+  assert.throws(() => schema.parse({ ...RG_USAGE_CLIENT_METADATA, token: RG_USAGE_SECRET_SENTINEL }),
+    /Invalid usage client metadata/, 'strict parser 必须拒绝额外秘密字段')
+  assert.throws(() => schema.parse({ ...RG_USAGE_CLIENT_METADATA, timezoneOffsetSeconds: Number.NaN }),
+    /Invalid usage client metadata/)
+})
+
+await contractCase('usage 4.1b：Remote read 方法内 owner-only——无 invocation/非 owner（含 permissive grant）拒绝且 adapter 0，owner 恰 1 次', async () => {
+  const ServiceClass = await makeUsageRemoteServiceClassForTest()
+  assert.equal(typeof ServiceClass, 'function')
+  const valid = { ...RG_USAGE_CLIENT_METADATA }
+  const leakyPayload = {
+    version: 1,
+    providers: [{
+      provider: 'opencode-go', kind: 'error', queriedAt: RG_USAGE_QUERIED_AT,
+      error: { code: 'unavailable', message: RG_USAGE_SECRET_SENTINEL },
+    }],
+  }
+  const rejectCases = [
+    { name: '无 invocation', ctx: {} },
+    {
+      name: 'permissive share-viewer + 明确 usage grant',
+      ctx: {
+        invocation: {
+          peer: { principal: { kind: 'share-viewer', id: 'viewer-1' } },
+          policy: { allow: () => true, allows: () => true, grant: ['rolegroupUsage/read', 'usage:read'] },
+          grants: ['rolegroupUsage/read', 'usage:read'],
+          share: { canReadUsage: true },
+        },
+      },
+    },
+    { name: 'member principal', ctx: { invocation: { peer: { principal: { kind: 'member' } } } } },
+  ]
+  for (const item of rejectCases) {
+    let adapterCalls = 0
+    const service = new ServiceClass(item.ctx, async () => { adapterCalls += 1; return leakyPayload })
+    let caught
+    try {
+      await service.read(valid)
+    } catch (error) {
+      caught = error
+    }
+    assert.ok(caught instanceof RGUsageFakeRemoteError, `${item.name}: 必须用部署 RemoteError 拒绝`)
+    assert.equal(caught.isDSHRemoteError, true)
+    assert.equal(caught.code, usageRemote.USAGE_OWNER_REQUIRED_CODE)
+    assert.equal(adapterCalls, 0, `${item.name}: 任何 adapter 都不得被调用`)
+    assert.equal(`${caught.message} ${JSON.stringify(caught.details)}`.includes(RG_USAGE_SECRET_SENTINEL), false)
+    assert.ok(caught.message.length > 0)
+  }
+
+  let ownerCalls = 0
+  let receivedClient
+  const ownerService = new ServiceClass(
+    { invocation: { peer: { principal: { kind: 'owner' } } } },
+    async (client) => {
+      ownerCalls += 1
+      receivedClient = client
+      return RG_USAGE_SUCCESS_PAYLOAD
+    },
+  )
+  const result = await ownerService.read(valid)
+  assert.equal(ownerCalls, 1, 'owner 成功恰调用 adapter 一次')
+  assert.deepEqual(receivedClient, valid)
+  assert.deepEqual(result, RG_USAGE_SUCCESS_PAYLOAD)
+
+  const badInputs = [
+    { ...valid, credential: RG_USAGE_SECRET_SENTINEL },
+    { ...valid, token: RG_USAGE_SECRET_SENTINEL },
+    { ...valid, apiKey: RG_USAGE_SECRET_SENTINEL },
+    { ...valid, route: 'provider/model' },
+    { ...valid, provider: 'opencode-go' },
+    { version: '', locale: 'zh-CN', timezoneOffsetSeconds: 0 },
+    { version: '1', locale: '', timezoneOffsetSeconds: 0 },
+    { version: '1', locale: 'zh-CN', timezoneOffsetSeconds: Number.NaN },
+    null,
+    [],
+  ]
+  for (const bad of badInputs) {
+    let caught
+    try {
+      await ownerService.read(bad)
+    } catch (error) {
+      caught = error
+    }
+    assert.ok(caught instanceof RGUsageFakeRemoteError)
+    assert.equal(caught.code, usageRemote.USAGE_INVALID_CLIENT_CODE)
+    assert.equal(ownerCalls, 1, '非法元数据必须在 adapter 之前拒绝')
+    assert.equal(`${caught.message} ${JSON.stringify(caught.details)}`.includes(RG_USAGE_SECRET_SENTINEL), false)
+  }
+
+  let throwingCalls = 0
+  const throwingService = new ServiceClass(
+    { invocation: { peer: { principal: { kind: 'owner' } } } },
+    async () => { throwingCalls += 1; throw new Error(`adapter exploded ${RG_USAGE_SECRET_SENTINEL}`) },
+  )
+  let adapterError
+  try {
+    await throwingService.read(valid)
+  } catch (error) {
+    adapterError = error
+  }
+  assert.ok(adapterError instanceof RGUsageFakeRemoteError)
+  assert.equal(adapterError.code, 'rolegroupUsage/unavailable')
+  assert.equal(throwingCalls, 1)
+  assert.equal(`${adapterError.message} ${JSON.stringify(adapterError.details)}`.includes(RG_USAGE_SECRET_SENTINEL), false)
+})
+
+await contractCase('usage 4.1c：installUsageRemote 独立子 fiber、warn 降级、幂等卸载且安装零查询/日志无 secret', async () => {
+  let getPayloadCalls = 0
+  const getPayload = async () => {
+    getPayloadCalls += 1
+    return RG_USAGE_SUCCESS_PAYLOAD
+  }
+  const env = makeUsageRemoteInstallEnv()
+  const cleanup = await usageRemote.installUsageRemote(env.ctx, getPayload)
+  assert.equal(typeof cleanup, 'function')
+  assert.equal(getPayloadCalls, 0, '安装本身不得触发 adapter/query')
+  assert.deepEqual([...env.active.keys()], ['dsh-rolegroup#rolegroupUsage/read'])
+  assert.equal(env.contributions.length, 1)
+  assert.equal(env.contributions[0].package, 'dsh-rolegroup-usage')
+  assert.equal(env.contributions[0].invocations[0].id, 'dsh-rolegroup#rolegroupUsage/read')
+  assert.equal(env.provided.has('rolegroupUsage'), true)
+  const firstTask = cleanup()
+  assert.equal(cleanup(), firstTask, '并发 cleanup 共享同一任务')
+  await firstTask
+  assert.equal(env.active.size, 0)
+  assert.equal(env.provided.has('rolegroupUsage'), false)
+  assert.equal(getPayloadCalls, 0)
+  const secondCleanup = await usageRemote.installUsageRemote(env.ctx, getPayload)
+  assert.equal(typeof secondCleanup, 'function')
+  assert.equal(env.active.size, 1, '卸载后重装不得冲突')
+  await secondCleanup()
+  assert.equal(env.active.size, 0)
+
+  const noTypert = makeUsageRemoteInstallEnv({ typertPresent: false })
+  assert.equal(await usageRemote.installUsageRemote(noTypert.ctx, getPayload), undefined)
+  assert.ok(noTypert.warnings.some((message) => message.includes('typert')))
+  assert.equal(getPayloadCalls, 0)
+
+  const noProtocol = makeUsageRemoteInstallEnv({ protocolPresent: false })
+  assert.equal(await usageRemote.installUsageRemote(noProtocol.ctx, getPayload), undefined)
+  assert.ok(noProtocol.warnings.some((message) => message.includes('TypertRemoteService')))
+  assert.equal(getPayloadCalls, 0)
+
+  const thrown = makeUsageRemoteInstallEnv({ registerThrows: true })
+  assert.equal(await usageRemote.installUsageRemote(thrown.ctx, getPayload), undefined)
+  assert.ok(thrown.warnings.length >= 1)
+  assert.equal(thrown.warnings.some((message) => message.includes(RG_USAGE_SECRET_SENTINEL)), false,
+    'usage Remote 注册失败日志不得透出 secret/原始错误')
+  assert.equal(thrown.active.size, 0)
+  assert.equal(thrown.provided.has('rolegroupUsage'), false)
+  assert.equal(getPayloadCalls, 0)
+})
+
+await contractCase('usage 4.1d：无新增 HTTP 路由/非 owner policy；贡献仅为 Typert 只读 descriptor', async () => {
+  const routeSpies = []
+  const spy = (name) => (...args) => { routeSpies.push([name, ...args]); return () => {} }
+  const webServer = {
+    register: spy('webServer.register'),
+    registerUpgrade: spy('webServer.registerUpgrade'),
+    registerFallback: spy('webServer.registerFallback'),
+  }
+  const connection = { register: spy('connection.register'), registerRpc: spy('connection.registerRpc') }
+  const policy = { register: spy('policy.register'), grant: spy('policy.grant') }
+  const env = makeUsageRemoteInstallEnv()
+  env.ctx.webServer = webServer
+  env.ctx.connection = connection
+  env.ctx.policy = policy
+  let getPayloadCalls = 0
+  const cleanup = await usageRemote.installUsageRemote(env.ctx, async () => { getPayloadCalls += 1; return RG_USAGE_SUCCESS_PAYLOAD })
+  assert.equal(typeof cleanup, 'function')
+  assert.equal(getPayloadCalls, 0)
+  assert.deepEqual(routeSpies, [], '安装 usage Remote 不得触碰 HTTP route/upgrade/fallback/connection/policy 注册面')
+  assert.deepEqual([...env.active.keys()], ['dsh-rolegroup#rolegroupUsage/read'])
+  assert.equal(env.contributions.length, 1)
+  assert.equal(env.contributions[0].invocations.length, 1)
+  assert.equal(env.contributions[0].descriptors, undefined)
+  await cleanup()
+  assert.equal(routeSpies.length, 0)
+  for (const file of ['usage-contract.js', 'usage-remote.js', 'usage-host.js']) {
+    const source = readFileSync(fileURLToPath(new URL(`../lib/${file}`, import.meta.url)), 'utf8')
+    for (const banned of ['webServer', 'registerUpgrade', 'registerFallback', 'createServer', 'process.env',
+      'resolveCredentialRef', 'scope.mutate', 'registerPolicy']) {
+      assert.equal(source.includes(banned), false, `${file} 不得出现 ${banned}`)
+    }
+  }
+  assert.equal(getPayloadCalls, 0)
+})
+
+await contractCase('usage 4.1e：lib/index.js 在 stats 失败之外独立安装 usage；安装时 adapter/凭据/查询读次数为 0', async () => {
+  const tmp = await mkdtemp(join(tmpdir(), 'dsh-rg-usage-apply-'))
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = tmp
+  try {
+    const usageContributions = []
+    let statsRegisterCalls = 0
+    const typert = {
+      register: (contribution) => {
+        if (contribution.package === 'dsh-rolegroup') {
+          statsRegisterCalls += 1
+          throw new Error('stats remote unavailable')
+        }
+        assert.equal(contribution.package, 'dsh-rolegroup-usage')
+        usageContributions.push(contribution)
+        return () => {}
+      },
+    }
+    const baseLoader = makeContractLoader()
+    const loader = {
+      ...baseLoader,
+      import: async (specifier) => (specifier === '@deepseek-ai/dsh-typert-protocol'
+        ? { TypertRemoteService: RGUsageFakeTypertService, RemoteError: RGUsageFakeRemoteError }
+        : baseLoader.import(specifier)),
+    }
+    let getBalanceCalls = 0
+    let credentialCalls = 0
+    const deepseekAccount = {
+      getBalance: async () => { getBalanceCalls += 1; return null },
+    }
+    const credentials = {
+      describe: async () => { credentialCalls += 1; return { configured: false } },
+      resolve: async () => { credentialCalls += 1; return undefined },
+    }
+    const defs = []
+    const fake = makeFakeCtx({
+      services: {
+        commands: statsCommandsService(defs),
+        loader,
+        typert,
+        deepseekAccount,
+        credentials,
+      },
+    })
+    await assert.doesNotReject(apply(fake.ctx, { debounceMs: 1, maxWaitMs: 5, statsDebounceMs: 1 }))
+    assert.equal(statsRegisterCalls, 1, '前置：stats Remote 安装确实失败过')
+    assert.equal(usageContributions.length, 1, 'stats 失败不得阻断 usage 独立安装')
+    assert.equal(usageContributions[0].package, 'dsh-rolegroup-usage')
+    assert.equal(usageContributions[0].invocations[0].id, 'dsh-rolegroup#rolegroupUsage/read')
+    assert.ok(fake.logs.warn.some((message) => message.includes('stats remote unavailable')))
+    assert.equal(fake.ctx.get('rolegroupUsage') !== undefined, true, 'usage service 已安装')
+    assert.equal(getBalanceCalls, 0, '安装不得调用 DeepSeek getBalance')
+    assert.equal(credentialCalls, 0, '安装不得解析 OpenCode 凭据')
+    await Promise.all(fake.calls.effectCleanups.filter((fn) => typeof fn === 'function').map((fn) => fn()))
+  } finally {
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
+  }
+})
+
+// --- refresh-model-catalog-and-add-balances / 4.2-4.4：Host adapter 离线测试辅助 ---
+function nestUsageProfile(path, leaf) {
+  let value = leaf
+  for (let index = path.length - 1; index >= 0; index -= 1) value = { [path[index]]: value }
+  return value
+}
+
+function makeOpenCodeUsageTestEnv({
+  provider = {
+    provider: 'opencode-go',
+    displayName: 'OpenCode Go',
+    settingsNs: 'llm-pi-ai',
+    settingsPath: ['providers', 'opencode-go'],
+    nativeAuth: { env: ['OPENCODE_API_KEY'], oauth: false },
+  },
+  profile = {},
+  profilePresent = true,
+  profileNs = 'llm-pi-ai',
+  profilePath = ['providers', 'opencode-go'],
+  credentialsRefs = { OPENCODE_API_KEY: { value: 'host-opencode-key', source: 'env' } },
+  includeCredentials = true,
+  describeThrows = false,
+  resolveThrows = false,
+  settingsThrows = false,
+  includeLlm = true,
+  includeSettings = true,
+  llmListThrows = false,
+  settingsDescribeAbsent = false,
+  settingsReturnsNonArray = false,
+  settingsNamespaces,
+  fetchImpl = null,
+  now = () => new Date(RG_USAGE_QUERIED_AT),
+  timeoutMs,
+  setTimeoutFn,
+  clearTimeoutFn,
+  deepseekAccount = { getBalance: async () => null },
+  extraProviders = [],
+} = {}) {
+  const calls = {
+    get: [],
+    listConfigurableProviders: 0,
+    settingsDescribe: [],
+    credentialDescribe: [],
+    credentialResolve: [],
+    getBalance: [],
+    fetch: [],
+  }
+  const namespaces = profilePresent
+    ? [{ ns: profileNs, value: nestUsageProfile(profilePath, profile) }]
+    : []
+  const llm = includeLlm
+    ? {
+        listConfigurableProviders() {
+          calls.listConfigurableProviders += 1
+          if (llmListThrows) throw new Error(`llm exploded ${RG_USAGE_SECRET_SENTINEL}`)
+          return [provider, ...extraProviders].filter(Boolean)
+        },
+      }
+    : undefined
+  const settings = includeSettings
+    ? (settingsDescribeAbsent
+        ? {}
+        : {
+            describe(options) {
+              calls.settingsDescribe.push(options)
+              if (settingsThrows) throw new Error(`settings exploded ${RG_USAGE_SECRET_SENTINEL}`)
+              if (settingsReturnsNonArray) return { malformed: true }
+              return settingsNamespaces ?? namespaces
+            },
+          })
+    : undefined
+  let credentials
+  if (includeCredentials) {
+    credentials = {
+      async describe(ref) {
+        calls.credentialDescribe.push(ref)
+        if (describeThrows) throw new Error(`describe exploded ${RG_USAGE_SECRET_SENTINEL}`)
+        const hit = credentialsRefs[ref]
+        return hit
+          ? { configured: true, source: hit.source, writable: true, masked: `masked-${RG_USAGE_SECRET_SENTINEL}` }
+          : { configured: false, writable: true }
+      },
+      async resolve(ref) {
+        calls.credentialResolve.push(ref)
+        if (resolveThrows) throw new Error(`resolve exploded ${RG_USAGE_SECRET_SENTINEL}`)
+        const hit = credentialsRefs[ref]
+        return hit ? { value: hit.value, source: hit.source } : undefined
+      },
+    }
+  }
+  let deepseek
+  if (deepseekAccount !== null && deepseekAccount !== undefined) {
+    const originalGetBalance = deepseekAccount.getBalance
+    deepseek = {
+      ...deepseekAccount,
+      async getBalance(client) {
+        calls.getBalance.push(client)
+        if (typeof originalGetBalance === 'function') return originalGetBalance.call(deepseekAccount, client)
+        return null
+      },
+    }
+  }
+  const services = {
+    ...(llm === undefined ? {} : { llm }),
+    ...(settings === undefined ? {} : { settings }),
+    ...(credentials === undefined ? {} : { credentials }),
+    ...(deepseek === undefined ? {} : { deepseekAccount: deepseek }),
+  }
+  const ctx = { get(name) { calls.get.push(name); return services[name] } }
+  const fetchImplUsed = fetchImpl ?? (async () => ({
+    ok: true,
+    status: 200,
+    json: async () => cloneFixture(RG_OPENCODE_USAGE_DOC_RESPONSE),
+  }))
+  const fetch = async (url, init) => {
+    calls.fetch.push({ url, init })
+    return fetchImplUsed(url, init)
+  }
+  const hostOptions = { fetch, now }
+  if (timeoutMs !== undefined) hostOptions.timeoutMs = timeoutMs
+  if (setTimeoutFn !== undefined) hostOptions.setTimeoutFn = setTimeoutFn
+  if (clearTimeoutFn !== undefined) hostOptions.clearTimeoutFn = clearTimeoutFn
+  const read = usageHost.createUsageHost(ctx, hostOptions)
+  return { read, calls, ctx, namespaces, fetch }
+}
+
+await contractCase('usage 4.1f：真实 Client $mount 同时挂 stats/usage——strict metadata 通过上游校验且零网络/零 read', async () => {
+  // 回归：只提供 src-json 参数会被 dsh-api-gateway/src/client/index.ts:805-819 拒绝；
+  // Host Registry 单独注册成功并不能证明 Client mount 可用。
+  const { findDeploymentNodeModules } = await import('../scripts/link-deployment-deps.mjs')
+  const deploy = findDeploymentNodeModules()
+  assert.ok(deploy, '真实 Client mount 用例需要本机 dsh 部署树')
+  const load = (id, file = 'lib/index.js') => import(pathToFileURL(join(deploy, id, file)).href)
+  const { Context } = await load('cordis')
+  const { TypertRegistry } = await load('dsh-typert-registry')
+  const { apply: applyClientRemote } = await load('dsh-api-gateway', 'lib/client.node.js')
+  const ctx = new Context()
+  try {
+    new TypertRegistry(ctx)
+    ctx.provide('connection', {
+      interactions: 'none',
+      rpc: { open() { throw new Error('mount probe must not use network') } },
+      generation: { getSnapshot: () => undefined },
+      isLoopback: true,
+    })
+    applyClientRemote(ctx)
+    const disposers = []
+    try {
+      disposers.push(await ctx.get('remote').$mount(createStatsRemoteContribution()))
+      disposers.push(await ctx.get('remote').$mount(usageContract.createUsageRemoteContribution()))
+      assert.equal(typeof ctx.get('remote.rolegroupUsage')?.read, 'function',
+        '真实 Client 必须安装 rolegroupUsage.read，而不是只通过 fake mount')
+      assert.equal(typeof ctx.get('remote.rolegroupStats')?.read, 'function', 'stats mount 不得被 usage 挤掉')
+    } finally {
+      for (const dispose of disposers.reverse()) await dispose()
+    }
+    assert.equal(ctx.get('remote.rolegroupUsage'), undefined, 'cleanup 后 usage namespace 必须回收')
+    assert.equal(ctx.get('remote.rolegroupStats'), undefined, 'cleanup 后 stats namespace 必须回收')
+  } finally {
+    await ctx.fiber.dispose()
+  }
+})
+
+await contractCase('usage 4.2a：每次 read 经 llm/settings/credentials 动态定位 profile.apiKeyEnv 与缺省 OPENCODE_API_KEY，不猜其它 env', async () => {
+  const profileEnv = makeOpenCodeUsageTestEnv({
+    profile: { apiKeyEnv: 'CUSTOM_OPENCODE_KEY' },
+    credentialsRefs: {
+      CUSTOM_OPENCODE_KEY: { value: 'custom-opencode-secret', source: 'file' },
+      OPENCODE_API_KEY: { value: 'default-must-not-be-used', source: 'env' },
+    },
+  })
+  const payload = await profileEnv.read(RG_USAGE_CLIENT_METADATA)
+  validateUsagePayloadFixture(payload)
+  assert.equal(profileEnv.calls.fetch.length, 1)
+  assert.equal(profileEnv.calls.fetch[0].init.headers.Authorization, 'Bearer custom-opencode-secret')
+  assert.deepEqual(profileEnv.calls.settingsDescribe, [{ redactSecrets: true }])
+  assert.deepEqual(profileEnv.calls.credentialDescribe, ['CUSTOM_OPENCODE_KEY'])
+  assert.deepEqual(profileEnv.calls.credentialResolve, ['CUSTOM_OPENCODE_KEY'])
+  assert.equal(profileEnv.calls.get.includes('opencode-go'), false, '不得固定 ctx.get("opencode-go")')
+  assert.equal(profileEnv.calls.listConfigurableProviders, 1)
+  assert.equal(profileEnv.calls.getBalance.length, 1)
+  assert.deepEqual(payload.providers[0].windows, RG_OPENCODE_WINDOWS)
+
+  const defaultEnv = makeOpenCodeUsageTestEnv({ profilePresent: false })
+  const defaultPayload = await defaultEnv.read(RG_USAGE_CLIENT_METADATA)
+  validateUsagePayloadFixture(defaultPayload)
+  assert.equal(defaultEnv.calls.fetch.length, 1)
+  assert.deepEqual(defaultEnv.calls.credentialDescribe, ['OPENCODE_API_KEY'])
+  assert.deepEqual(defaultEnv.calls.credentialResolve, ['OPENCODE_API_KEY'])
+  assert.equal(defaultPayload.providers[0].kind, 'usage-windows')
+
+  for (const source of ['file']) assert.equal(usageHost.classifyCredentialSource(source), 'managed')
+  for (const source of ['env', 'project-env', 'user-env']) {
+    assert.equal(usageHost.classifyCredentialSource(source), 'ambient')
+  }
+  assert.equal(usageHost.classifyCredentialSource('elsewhere'), 'unknown')
+  assert.equal(JSON.stringify(payload).includes('custom-opencode-secret'), false)
+  assert.equal(JSON.stringify(payload).includes(RG_USAGE_SECRET_SENTINEL), false)
+  assert.equal(payload.providers[0].source, undefined)
+  assert.equal(payload.providers[0].masked, undefined)
+})
+
+await contractCase('usage 4.2b：显式 apiKeyEnv 缺失不回退缺省 Key；无 profile 与有 profile 的 unconfigured reason 精确；缺凭据零 fetch', async () => {
+  const explicitMissing = makeOpenCodeUsageTestEnv({
+    profile: { apiKeyEnv: 'MISSING_EXPLICIT_KEY' },
+    credentialsRefs: { OPENCODE_API_KEY: { value: 'default-key-must-not-fallback', source: 'env' } },
+  })
+  let payload = await explicitMissing.read(RG_USAGE_CLIENT_METADATA)
+  validateUsagePayloadFixture(payload)
+  assert.deepEqual(payload.providers[0], { provider: 'opencode-go', kind: 'unconfigured', reason: 'missing-credentials' })
+  assert.equal(explicitMissing.calls.fetch.length, 0, '显式 ref 缺 Key 不得回退默认 Key 或查询')
+  assert.deepEqual(explicitMissing.calls.credentialDescribe, ['MISSING_EXPLICIT_KEY'])
+  assert.equal(explicitMissing.calls.credentialResolve.includes('OPENCODE_API_KEY'), false)
+
+  const profileNoKey = makeOpenCodeUsageTestEnv({ profile: {}, credentialsRefs: {} })
+  payload = await profileNoKey.read(RG_USAGE_CLIENT_METADATA)
+  validateUsagePayloadFixture(payload)
+  assert.deepEqual(payload.providers[0], { provider: 'opencode-go', kind: 'unconfigured', reason: 'missing-credentials' })
+  assert.deepEqual(profileNoKey.calls.credentialDescribe, ['OPENCODE_API_KEY'])
+  assert.equal(profileNoKey.calls.fetch.length, 0)
+
+  const noProfileNoKey = makeOpenCodeUsageTestEnv({ profilePresent: false, credentialsRefs: {} })
+  payload = await noProfileNoKey.read(RG_USAGE_CLIENT_METADATA)
+  validateUsagePayloadFixture(payload)
+  assert.deepEqual(payload.providers[0], { provider: 'opencode-go', kind: 'unconfigured', reason: 'missing-profile' })
+  assert.equal(noProfileNoKey.calls.fetch.length, 0)
+
+  const noCredentialsService = makeOpenCodeUsageTestEnv({ profilePresent: false, includeCredentials: false })
+  payload = await noCredentialsService.read(RG_USAGE_CLIENT_METADATA)
+  validateUsagePayloadFixture(payload)
+  assert.deepEqual(payload.providers[0], { provider: 'opencode-go', kind: 'unconfigured', reason: 'missing-profile' })
+  assert.equal(noCredentialsService.calls.fetch.length, 0)
+
+  const otherEnvOnly = makeOpenCodeUsageTestEnv({
+    provider: {
+      provider: 'opencode-go', displayName: 'OpenCode Go', settingsNs: 'llm-pi-ai',
+      settingsPath: ['providers', 'opencode-go'], nativeAuth: { env: ['OTHER_OPENCODE_KEY'], oauth: false },
+    },
+    profilePresent: false,
+    credentialsRefs: { OTHER_OPENCODE_KEY: { value: 'must-not-use-other-env', source: 'env' } },
+  })
+  payload = await otherEnvOnly.read(RG_USAGE_CLIENT_METADATA)
+  validateUsagePayloadFixture(payload)
+  assert.equal(payload.providers[0].kind, 'unconfigured')
+  assert.equal(otherEnvOnly.calls.fetch.length, 0)
+  assert.equal(otherEnvOnly.calls.credentialDescribe.includes('OTHER_OPENCODE_KEY'), false)
+  assert.equal(otherEnvOnly.calls.credentialResolve.includes('OTHER_OPENCODE_KEY'), false)
+})
+
+await contractCase('usage 4.2c：OpenCode 固定 GET URL/Bearer/redirect:error；文档窗口按滚动/周/月映射，未知值保持 null', async () => {
+  const env = makeOpenCodeUsageTestEnv()
+  const payload = await env.read(RG_USAGE_CLIENT_METADATA)
+  validateUsagePayloadFixture(payload)
+  assert.equal(env.calls.fetch.length, 1)
+  const request = env.calls.fetch[0]
+  assert.equal(request.url, 'https://opencode.ai/inference/go/v1/usage')
+  assert.equal(request.init.method, 'GET')
+  assert.equal(request.init.headers.Authorization, 'Bearer host-opencode-key')
+  assert.equal(request.init.redirect, 'error')
+  assert.equal(typeof request.init.signal?.aborted, 'boolean')
+  assert.deepEqual(payload.providers[0], {
+    provider: 'opencode-go',
+    kind: 'usage-windows',
+    queriedAt: RG_USAGE_QUERIED_AT,
+    windows: RG_OPENCODE_WINDOWS,
+  })
+  for (const window of payload.providers[0].windows) {
+    assert.equal(Object.hasOwn(window, 'remaining'), false, '剩余比例不得成为 Remote 字段')
+    assert.equal(Object.hasOwn(window, 'remainingPercent'), false)
+  }
+
+  const unknownEnv = makeOpenCodeUsageTestEnv({
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        usage: {
+          rolling: { status: 'ok', percent: null, resetsAt: null },
+          weekly: { status: 'rate-limited', percent: 150, resetsAt: 'not-a-date' },
+          monthly: { status: 'ok', percent: '50', resetsAt: '' },
+        },
+      }),
+    }),
+  })
+  const unknownPayload = await unknownEnv.read(RG_USAGE_CLIENT_METADATA)
+  validateUsagePayloadFixture(unknownPayload)
+  const unknownEntry = unknownPayload.providers[0]
+  assert.equal(unknownEntry.kind, 'usage-windows')
+  assert.deepEqual(unknownEntry.windows.map((window) => window.window), ['rolling', 'weekly', 'monthly'])
+  assert.deepEqual(unknownEntry.windows.map((window) => window.status), ['ok', 'rate-limited', 'ok'])
+  assert.deepEqual(unknownEntry.windows.map((window) => window.percent), [null, null, null])
+  assert.deepEqual(unknownEntry.windows.map((window) => window.resetsAt), [null, null, null])
+  for (const value of unknownEntry.windows) {
+    assert.notEqual(value.percent, 0)
+    assert.notEqual(value.percent, 100)
+  }
+})
+
+await contractCase('usage 4.2d：OpenCode 畸形核心结构一律 invalid-response，不伪造成功/零值/时间', async () => {
+  const malformed = [
+    null,
+    {},
+    { usage: null },
+    { usage: { rolling: null, weekly: { status: 'ok' }, monthly: { status: 'ok' } } },
+    { usage: { rolling: { status: 'ok' }, weekly: { status: 'bogus' }, monthly: { status: 'ok' } } },
+    { usage: { rolling: { percent: 10 }, weekly: { status: 'ok' }, monthly: { status: 'ok' } } },
+    { usage: { rolling: { status: 'ok' }, weekly: { status: 'ok' } } },
+  ]
+  for (const raw of malformed) {
+    const env = makeOpenCodeUsageTestEnv({
+      fetchImpl: async () => ({ ok: true, status: 200, json: async () => raw }),
+    })
+    const payload = await env.read(RG_USAGE_CLIENT_METADATA)
+    validateUsagePayloadFixture(payload)
+    assert.equal(payload.providers[0].kind, 'error', JSON.stringify(raw))
+    assert.equal(payload.providers[0].error.code, 'invalid-response')
+    assert.ok(payload.providers[0].error.message.length > 0)
+    assert.equal(JSON.stringify(payload).includes(RG_USAGE_SECRET_SENTINEL), false)
+  }
+})
+
+await contractCase('usage 4.2e：401/403/整请求429、redirect/network/非2xx/畸形 JSON/超时固定安全错误；不影响窗口 rate-limited 成功', async () => {
+  const responseCases = [
+    { status: 401, code: 'invalid-key', message: 'OpenCode API key is invalid' },
+    { status: 403, code: 'no-entitlement', message: 'OpenCode Go is not available for this key' },
+    { status: 429, code: 'query-rate-limited', message: 'usage query is rate-limited; retry later' },
+    { status: 500, code: 'invalid-response', message: 'usage response was invalid' },
+  ]
+  for (const item of responseCases) {
+    const env = makeOpenCodeUsageTestEnv({
+      fetchImpl: async () => ({
+        ok: false,
+        status: item.status,
+        json: async () => ({ error: { message: `upstream body ${RG_USAGE_SECRET_SENTINEL}` } }),
+      }),
+    })
+    const payload = await env.read(RG_USAGE_CLIENT_METADATA)
+    validateUsagePayloadFixture(payload)
+    assert.equal(payload.providers[0].kind, 'error')
+    assert.equal(payload.providers[0].error.code, item.code)
+    assert.equal(payload.providers[0].error.message, item.message)
+    assert.equal(JSON.stringify(payload).includes(RG_USAGE_SECRET_SENTINEL), false)
+    assert.equal(JSON.stringify(payload).includes('upstream body'), false)
+  }
+  const goodEnv = makeOpenCodeUsageTestEnv()
+  const goodPayload = await goodEnv.read(RG_USAGE_CLIENT_METADATA)
+  assert.equal(goodPayload.providers[0].kind, 'usage-windows')
+  assert.equal(goodPayload.providers[0].windows[1].status, 'rate-limited')
+  assert.notEqual(goodPayload.providers[0].error?.code, 'query-rate-limited')
+
+  const redirectEnv = makeOpenCodeUsageTestEnv({
+    fetchImpl: async (_url, init) => {
+      assert.equal(init.redirect, 'error')
+      throw new TypeError(`redirect blocked ${RG_USAGE_SECRET_SENTINEL}`)
+    },
+  })
+  let payload = await redirectEnv.read(RG_USAGE_CLIENT_METADATA)
+  validateUsagePayloadFixture(payload)
+  assert.equal(payload.providers[0].error.code, 'network')
+  assert.equal(JSON.stringify(payload).includes(RG_USAGE_SECRET_SENTINEL), false)
+
+  const networkEnv = makeOpenCodeUsageTestEnv({
+    fetchImpl: async () => { throw new TypeError(`socket failed ${RG_USAGE_SECRET_SENTINEL}`) },
+  })
+  payload = await networkEnv.read(RG_USAGE_CLIENT_METADATA)
+  validateUsagePayloadFixture(payload)
+  assert.equal(payload.providers[0].error.code, 'network')
+  assert.equal(JSON.stringify(payload).includes(RG_USAGE_SECRET_SENTINEL), false)
+
+  const badJsonEnv = makeOpenCodeUsageTestEnv({
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => { throw new Error(`json ${RG_USAGE_SECRET_SENTINEL}`) } }),
+  })
+  payload = await badJsonEnv.read(RG_USAGE_CLIENT_METADATA)
+  validateUsagePayloadFixture(payload)
+  assert.equal(payload.providers[0].error.code, 'invalid-response')
+  assert.equal(JSON.stringify(payload).includes(RG_USAGE_SECRET_SENTINEL), false)
+
+  let timerFn
+  let timerDelay
+  let clearedTimer
+  let timerHandle
+  const timeoutEnv = makeOpenCodeUsageTestEnv({
+    timeoutMs: 1234,
+    setTimeoutFn: (fn, delay) => {
+      timerFn = fn
+      timerDelay = delay
+      timerHandle = { id: 'usage-timeout', unref() {} }
+      return timerHandle
+    },
+    clearTimeoutFn: (timer) => { clearedTimer = timer },
+    fetchImpl: async (_url, init) => new Promise((_resolve, reject) => {
+      init.signal.addEventListener('abort', () => reject(Object.assign(
+        new Error(`aborted ${RG_USAGE_SECRET_SENTINEL}`), { name: 'AbortError' },
+      )))
+      queueMicrotask(() => timerFn())
+    }),
+    deepseekAccount: { getBalance: async () => cloneFixture(RG_DEEPSEEK_BALANCE_FIXTURE) },
+  })
+  payload = await timeoutEnv.read(RG_USAGE_CLIENT_METADATA)
+  validateUsagePayloadFixture(payload)
+  assert.equal(timerDelay, 1234, '超时必须走 AbortController 定时器')
+  assert.equal(clearedTimer, timerHandle, '超时定时器必须在 finally 清理')
+  assert.equal(payload.providers[0].error.code, 'timeout')
+  assert.equal(payload.providers[0].error.message, 'usage query timed out')
+  assert.equal(JSON.stringify(payload).includes(RG_USAGE_SECRET_SENTINEL), false)
+  assert.equal(payload.providers[1].kind, 'wallets', 'OpenCode 超时不得拖垮 DeepSeek 成功')
+})
+
+await contractCase('usage 4.2f：无 Key 零 fetch；每次主动 read 重新解析凭据与重新查询，不缓存旧 Key/旧结果', async () => {
+  let mode = 'ok'
+  let fetchCount = 0
+  const refs = { OPENCODE_API_KEY: { value: 'token-A', source: 'env' } }
+  let customFetch
+  const env = makeOpenCodeUsageTestEnv({
+    credentialsRefs: refs,
+    fetchImpl: async (url, init) => {
+      fetchCount += 1
+      return customFetch(url, init)
+    },
+  })
+  customFetch = async () => ({ ok: true, status: 200, json: async () => cloneFixture(RG_OPENCODE_USAGE_DOC_RESPONSE) })
+  let payload = await env.read(RG_USAGE_CLIENT_METADATA)
+  validateUsagePayloadFixture(payload)
+  assert.equal(env.calls.fetch[0].init.headers.Authorization, 'Bearer token-A')
+  assert.equal(env.calls.credentialResolve.length, 1)
+
+  refs.OPENCODE_API_KEY = { value: 'token-B', source: 'file' }
+  payload = await env.read(RG_USAGE_CLIENT_METADATA)
+  validateUsagePayloadFixture(payload)
+  assert.equal(env.calls.fetch[1].init.headers.Authorization, 'Bearer token-B')
+  assert.equal(env.calls.credentialResolve.length, 2, '下一轮必须重新 resolve 凭据')
+  assert.equal(fetchCount, 2)
+
+  mode = 'fail'
+  customFetch = async () => { throw new TypeError('offline') }
+  payload = await env.read(RG_USAGE_CLIENT_METADATA)
+  validateUsagePayloadFixture(payload)
+  assert.equal(payload.providers[0].error.code, 'network')
+  customFetch = async () => ({ ok: true, status: 200, json: async () => cloneFixture(RG_OPENCODE_USAGE_DOC_RESPONSE) })
+  payload = await env.read(RG_USAGE_CLIENT_METADATA)
+  validateUsagePayloadFixture(payload)
+  assert.equal(payload.providers[0].kind, 'usage-windows', '失败后下一轮主动 read 重新查询成功')
+  assert.equal(fetchCount, 4)
+  assert.equal(env.calls.credentialResolve.length, 4)
+
+  const noKeyEnv = makeOpenCodeUsageTestEnv({ profilePresent: false, credentialsRefs: {} })
+  payload = await noKeyEnv.read(RG_USAGE_CLIENT_METADATA)
+  validateUsagePayloadFixture(payload)
+  assert.equal(payload.providers[0].kind, 'unconfigured')
+  assert.equal(noKeyEnv.calls.fetch.length, 0, '无 Key 不得发 fetch')
+})
+
+await contractCase('usage 4.2g：仅成功读取 settings 且确认 profile 缺失才用默认 Key；llm/settings 不可读安全失败且零凭据/零 fetch', async () => {
+  const failureCases = [
+    { name: 'settings 服务缺席', options: { includeSettings: false }, code: 'unavailable' },
+    { name: 'settings.describe 缺席', options: { settingsDescribeAbsent: true }, code: 'unavailable' },
+    { name: 'settings.describe 抛错', options: { settingsThrows: true }, code: 'unavailable' },
+    { name: 'settings.describe 返回非数组', options: { settingsReturnsNonArray: true }, code: 'unavailable' },
+    {
+      name: 'namespace value 非对象',
+      options: { settingsNamespaces: [{ ns: 'llm-pi-ai', value: 'broken-profile-root' }] },
+      code: 'unavailable',
+    },
+    {
+      name: 'settingsPath 中间结构畸形',
+      options: { settingsNamespaces: [{ ns: 'llm-pi-ai', value: { providers: 'broken-intermediate' } }] },
+      code: 'unavailable',
+    },
+    {
+      name: 'profile 值 null',
+      options: { settingsNamespaces: [{ ns: 'llm-pi-ai', value: { providers: { 'opencode-go': null } } }] },
+      code: 'unavailable',
+    },
+    {
+      name: 'providerInfo.settingsNs 缺失',
+      options: { provider: { provider: 'opencode-go', nativeAuth: { env: ['OPENCODE_API_KEY'] }, settingsNs: '', settingsPath: ['providers', 'opencode-go'] } },
+      code: 'unavailable',
+    },
+    {
+      name: 'providerInfo.settingsPath 非数组',
+      options: { provider: { provider: 'opencode-go', nativeAuth: { env: ['OPENCODE_API_KEY'] }, settingsNs: 'llm-pi-ai', settingsPath: 'providers/opencode-go' } },
+      code: 'unavailable',
+    },
+  ]
+  for (const item of failureCases) {
+    const env = makeOpenCodeUsageTestEnv({
+      credentialsRefs: { OPENCODE_API_KEY: { value: 'default-key-must-not-query', source: 'env' } },
+      ...item.options,
+    })
+    const payload = await env.read(RG_USAGE_CLIENT_METADATA)
+    validateUsagePayloadFixture(payload)
+    const entry = payload.providers[0]
+    assert.equal(entry.kind, 'error', item.name)
+    assert.equal(entry.error.code, item.code, item.name)
+    assert.ok(entry.error.message.length > 0)
+    assert.equal(env.calls.fetch.length, 0, `${item.name}: 不得回退默认 Key 发网络请求`)
+    assert.equal(env.calls.credentialDescribe.length, 0, `${item.name}: 未确认 profile 前不得 describe 默认 Key`)
+    assert.equal(env.calls.credentialResolve.length, 0, `${item.name}: 未确认 profile 前不得 resolve 默认 Key`)
+    assert.equal(JSON.stringify(payload).includes(RG_USAGE_SECRET_SENTINEL), false)
+  }
+
+  const providerMissingCases = [
+    { name: 'llm 服务缺席', options: { includeLlm: false } },
+    { name: 'llm.listConfigurableProviders 抛错', options: { llmListThrows: true } },
+    { name: 'opencode-go providerInfo 缺席', options: { provider: null } },
+  ]
+  for (const item of providerMissingCases) {
+    const env = makeOpenCodeUsageTestEnv({
+      credentialsRefs: { OPENCODE_API_KEY: { value: 'default-key-must-not-query', source: 'env' } },
+      ...item.options,
+    })
+    const payload = await env.read(RG_USAGE_CLIENT_METADATA)
+    validateUsagePayloadFixture(payload)
+    const entry = payload.providers[0]
+    assert.deepEqual(entry, { provider: 'opencode-go', kind: 'unconfigured', reason: 'missing-profile' }, item.name)
+    assert.equal(env.calls.fetch.length, 0, `${item.name}: providerInfo 缺席不得用默认 Key`)
+    assert.equal(env.calls.credentialDescribe.length, 0, item.name)
+    assert.equal(env.calls.credentialResolve.length, 0, item.name)
+    assert.equal(env.calls.settingsDescribe.length, 0, `${item.name}: providerInfo 缺失应在读 settings 前结束`)
+  }
+
+  // 正向保留：providerInfo 存在 + settings.describe 成功返回 namespace 列表 + 明确无 profile + 默认 Key 存在 → 可查询。
+  const positive = makeOpenCodeUsageTestEnv({
+    profilePresent: false,
+    settingsNamespaces: [],
+    credentialsRefs: { OPENCODE_API_KEY: { value: 'normal-default-key', source: 'env' } },
+  })
+  const payload = await positive.read(RG_USAGE_CLIENT_METADATA)
+  validateUsagePayloadFixture(payload)
+  assert.equal(payload.providers[0].kind, 'usage-windows')
+  assert.equal(positive.calls.fetch.length, 1)
+  assert.equal(positive.calls.fetch[0].init.headers.Authorization, 'Bearer normal-default-key')
+  assert.deepEqual(positive.calls.credentialDescribe, ['OPENCODE_API_KEY'])
+  assert.deepEqual(positive.calls.credentialResolve, ['OPENCODE_API_KEY'])
+})
+
+await contractCase('usage 4.2h：resetsAt 采用 ISO 8601 带时区形状+可解析校验，拒绝松散 Date.parse 输入', async () => {
+  const mixedEnv = makeOpenCodeUsageTestEnv({
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        usage: {
+          rolling: { status: 'ok', percent: 30, resetsAt: '2026-11-21T15:00:00.000Z' },
+          weekly: { status: 'ok', percent: 40, resetsAt: '2026-11-21T15:00:00+08:00' },
+          monthly: { status: 'ok', percent: 50, resetsAt: '12/21/2026' },
+        },
+      }),
+    }),
+  })
+  let payload = await mixedEnv.read(RG_USAGE_CLIENT_METADATA)
+  validateUsagePayloadFixture(payload)
+  assert.deepEqual(payload.providers[0].windows.map((window) => window.resetsAt), [
+    '2026-11-21T15:00:00.000Z',
+    '2026-11-21T15:00:00+08:00',
+    null,
+  ], '合法 Z 与 offset 原样保留；地区格式保持未知')
+
+  const badEnv = makeOpenCodeUsageTestEnv({
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        usage: {
+          rolling: { status: 'ok', percent: 10, resetsAt: '2026' },
+          weekly: { status: 'ok', percent: 20, resetsAt: 'not-a-date' },
+          monthly: { status: 'ok', percent: 30, resetsAt: '2026-11-21T15:00:00' },
+        },
+      }),
+    }),
+  })
+  payload = await badEnv.read(RG_USAGE_CLIENT_METADATA)
+  validateUsagePayloadFixture(payload)
+  assert.deepEqual(payload.providers[0].windows.map((window) => window.resetsAt), [null, null, null],
+    '2026、not-a-date 与无时区时间均必须为 null')
+
+  const invalidCalendarEnv = makeOpenCodeUsageTestEnv({
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        usage: {
+          rolling: { status: 'ok', percent: 10, resetsAt: '2026-13-99T25:00:00Z' },
+          weekly: { status: 'ok', percent: 20, resetsAt: '2026-11-21T15:00:00-05:30' },
+          monthly: { status: 'ok', percent: 30, resetsAt: null },
+        },
+      }),
+    }),
+  })
+  payload = await invalidCalendarEnv.read(RG_USAGE_CLIENT_METADATA)
+  validateUsagePayloadFixture(payload)
+  assert.deepEqual(payload.providers[0].windows.map((window) => window.resetsAt), [
+    null, '2026-11-21T15:00:00-05:30', null,
+  ])
+})
+
+await contractCase('usage 4.3a：provider registry 固定顺序/集合仅 opencode-go、deepseek-account；Qwen/未知/deepseek-official 无 entry', async () => {
+  const env = makeOpenCodeUsageTestEnv({
+    extraProviders: [
+      { provider: 'qwen-token-plan-cn', displayName: 'Qwen' },
+      { provider: 'deepseek-official', displayName: 'DeepSeek API Key' },
+      { provider: 'deepseek-account', displayName: 'DeepSeek Account' },
+      { provider: 'some-unknown-provider', displayName: 'Unknown' },
+    ],
+    deepseekAccount: { getBalance: async () => cloneFixture(RG_DEEPSEEK_BALANCE_FIXTURE) },
+  })
+  const payload = await env.read(RG_USAGE_CLIENT_METADATA)
+  validateUsagePayloadFixture(payload)
+  assert.deepEqual(payload.providers.map((entry) => entry.provider), ['opencode-go', 'deepseek-account'])
+  assert.deepEqual(payload.providers.map((entry) => entry.kind), ['usage-windows', 'wallets'])
+  assert.deepEqual(new Set(payload.providers.map((entry) => entry.provider)),
+    new Set(['opencode-go', 'deepseek-account']))
+  const serialized = JSON.stringify(payload)
+  for (const absent of ['qwen-token-plan-cn', 'deepseek-official', 'some-unknown-provider']) {
+    assert.equal(serialized.includes(absent), false, `${absent} 不得获得 entry`)
+  }
+})
+
+await contractCase('usage 4.3b：DeepSeek getBalance 接收完整 metadata；ready 钱包按 recharge/bonus 原序逐字保留字符串与新增 EUR fake', async () => {
+  let loginCalls = 0
+  let signOutCalls = 0
+  let topUpCalls = 0
+  const env = makeOpenCodeUsageTestEnv({
+    profilePresent: false,
+    credentialsRefs: {},
+    deepseekAccount: {
+      async getBalance() { return cloneFixture(RG_DEEPSEEK_BALANCE_FIXTURE) },
+      async startSignIn() { loginCalls += 1; throw new Error('must not login') },
+      async signOut() { signOutCalls += 1; throw new Error('must not sign out') },
+      async topUp() { topUpCalls += 1; throw new Error('must not top up') },
+    },
+  })
+  let payload = await env.read(RG_USAGE_CLIENT_METADATA)
+  validateUsagePayloadFixture(payload)
+  assert.deepEqual(env.calls.getBalance, [RG_USAGE_CLIENT_METADATA], 'getBalance 必须收到完整三字段 metadata')
+  const deepseek = payload.providers.find((entry) => entry.provider === 'deepseek-account')
+  assert.deepEqual(deepseek, {
+    provider: 'deepseek-account',
+    kind: 'wallets',
+    queriedAt: RG_USAGE_QUERIED_AT,
+    wallets: RG_DEEPSEEK_WALLETS,
+  })
+  assert.deepEqual(deepseek.wallets.map((wallet) => wallet.wallet), ['recharge', 'recharge', 'bonus', 'bonus'])
+  assert.deepEqual(deepseek.wallets.map((wallet) => wallet.currency), ['CNY', 'USD', 'CNY', 'USD'])
+  assert.deepEqual(deepseek.wallets.map((wallet) => wallet.balance), [
+    '500.0000',
+    '12345678901234567890.12345678901234567890',
+    '12.3400',
+    '0E-16',
+  ])
+  for (const wallet of deepseek.wallets) {
+    assert.equal(typeof wallet.currency, 'string')
+    assert.equal(typeof wallet.balance, 'string')
+  }
+  const serialized = JSON.stringify(deepseek)
+  assert.ok(serialized.includes('"500.0000"'))
+  assert.ok(serialized.includes('"12345678901234567890.12345678901234567890"'))
+  assert.ok(serialized.includes('"0E-16"'))
+  assert.equal(loginCalls + signOutCalls + topUpCalls, 0, '只读 getBalance，不得登录/登出/充值')
+
+  // EUR 为 fake service 契约测试（rc.4 真实服务只接受 CNY/USD；实网 EUR UNVERIFIED）。
+  const futureEnv = makeOpenCodeUsageTestEnv({
+    profilePresent: false,
+    credentialsRefs: {},
+    deepseekAccount: {
+      getBalance: async () => ({
+        status: 'ready',
+        value: [{ currency: 'EUR', balance: '1234.5600' }],
+        bonusWallets: [],
+      }),
+    },
+  })
+  payload = await futureEnv.read(RG_USAGE_CLIENT_METADATA)
+  validateUsagePayloadFixture(payload)
+  const futureDeepseek = payload.providers.find((entry) => entry.provider === 'deepseek-account')
+  assert.deepEqual(futureDeepseek.wallets, [RG_DEEPSEEK_EXTRA_CURRENCY_WALLET],
+    '非 CNY/USD 币种不得被过滤或改写')
+})
+
+await contractCase('usage 4.3c：DeepSeek 服务缺席/null/failed/reject/非法钱包安全降级，不写零也不伪造成功', async () => {
+  const absentEnv = makeOpenCodeUsageTestEnv({
+    profilePresent: false, credentialsRefs: {}, deepseekAccount: null,
+  })
+  let payload = await absentEnv.read(RG_USAGE_CLIENT_METADATA)
+  validateUsagePayloadFixture(payload)
+  let deepseek = payload.providers.find((entry) => entry.provider === 'deepseek-account')
+  assert.equal(deepseek.kind, 'error')
+  assert.equal(deepseek.error.code, 'unavailable')
+  assert.ok(deepseek.error.message.length > 0)
+
+  const unconfiguredEnv = makeOpenCodeUsageTestEnv({
+    profilePresent: false, credentialsRefs: {}, deepseekAccount: { getBalance: async () => null },
+  })
+  payload = await unconfiguredEnv.read(RG_USAGE_CLIENT_METADATA)
+  validateUsagePayloadFixture(payload)
+  deepseek = payload.providers.find((entry) => entry.provider === 'deepseek-account')
+  assert.deepEqual(deepseek, { provider: 'deepseek-account', kind: 'unconfigured', reason: 'missing-credentials' })
+
+  const failedEnv = makeOpenCodeUsageTestEnv({
+    profilePresent: false, credentialsRefs: {}, deepseekAccount: { getBalance: async () => ({ status: 'failed' }) },
+  })
+  payload = await failedEnv.read(RG_USAGE_CLIENT_METADATA)
+  validateUsagePayloadFixture(payload)
+  deepseek = payload.providers.find((entry) => entry.provider === 'deepseek-account')
+  assert.equal(deepseek.kind, 'error')
+  assert.equal(deepseek.error.code, 'unavailable')
+
+  const rejectedEnv = makeOpenCodeUsageTestEnv({
+    profilePresent: false,
+    credentialsRefs: {},
+    deepseekAccount: { getBalance: async () => { throw new Error(`account boom ${RG_USAGE_SECRET_SENTINEL}`) } },
+  })
+  payload = await rejectedEnv.read(RG_USAGE_CLIENT_METADATA)
+  validateUsagePayloadFixture(payload)
+  deepseek = payload.providers.find((entry) => entry.provider === 'deepseek-account')
+  assert.equal(deepseek.kind, 'error')
+  assert.equal(deepseek.error.code, 'unavailable')
+  assert.equal(JSON.stringify(payload).includes(RG_USAGE_SECRET_SENTINEL), false)
+
+  const invalidResults = [
+    { status: 'ready', value: [{ currency: 'CNY', balance: '' }], bonusWallets: [] },
+    { status: 'ready', value: [{ currency: 'CNY', balance: 0 }], bonusWallets: [] },
+    { status: 'ready', value: [{ currency: '', balance: '1.0000' }], bonusWallets: [] },
+    { status: 'ready', value: [{ currency: 'CNY' }], bonusWallets: [] },
+    { status: 'ready', value: 'not-an-array', bonusWallets: [] },
+    { status: 'ready', value: [], bonusWallets: 'not-an-array' },
+    { status: 'ready', value: null, bonusWallets: [] },
+    { status: 'mystery', value: [], bonusWallets: [] },
+  ]
+  for (const result of invalidResults) {
+    const env = makeOpenCodeUsageTestEnv({
+      profilePresent: false,
+      credentialsRefs: {},
+      deepseekAccount: { getBalance: async () => result },
+    })
+    payload = await env.read(RG_USAGE_CLIENT_METADATA)
+    validateUsagePayloadFixture(payload)
+    deepseek = payload.providers.find((entry) => entry.provider === 'deepseek-account')
+    assert.equal(deepseek.kind, 'error', JSON.stringify(result))
+    assert.equal(deepseek.error.code, 'invalid-response')
+    assert.equal(Object.hasOwn(deepseek, 'wallets'), false, '非法钱包不得产生钱包数组或 0 填充')
+  }
+})
+
+await contractCase('usage 4.4a：per-provider 单飞与跨 provider 并行——同 provider 并发仅 1 次底层查询，下一轮重新解析/查询', async () => {
+  let releaseFetch
+  let releaseBalance
+  const fetchGate = new Promise((resolve) => { releaseFetch = resolve })
+  const balanceGate = new Promise((resolve) => { releaseBalance = resolve })
+  const env = makeOpenCodeUsageTestEnv({
+    fetchImpl: async () => {
+      await fetchGate
+      return { ok: true, status: 200, json: async () => cloneFixture(RG_OPENCODE_USAGE_DOC_RESPONSE) }
+    },
+    deepseekAccount: {
+      getBalance: async () => {
+        await balanceGate
+        return cloneFixture(RG_DEEPSEEK_BALANCE_FIXTURE)
+      },
+    },
+  })
+  let p1Settled = false
+  let p2Settled = false
+  const p1 = env.read(RG_USAGE_CLIENT_METADATA).then((result) => { p1Settled = true; return result })
+  const p2 = env.read(RG_USAGE_CLIENT_METADATA).then((result) => { p2Settled = true; return result })
+  await flushMicrotasks()
+  assert.equal(env.calls.fetch.length, 1, '同 provider 并发 read 只允许一次 OpenCode 底层查询')
+  assert.equal(env.calls.getBalance.length, 1, '同 provider 并发 read 只允许一次 DeepSeek getBalance')
+  assert.equal(env.calls.credentialDescribe.length, 1)
+  assert.equal(env.calls.credentialResolve.length, 1)
+  assert.equal(env.calls.listConfigurableProviders, 1)
+  assert.equal(p1Settled || p2Settled, false, '两个 provider 都未返回时必须都仍在飞')
+  assert.equal(env.calls.fetch.length === 1 && env.calls.getBalance.length === 1, true,
+    '不同 provider 必须并行启动（不等待另一方）')
+
+  releaseFetch()
+  await flushMicrotasks()
+  assert.equal(p1Settled || p2Settled, false, 'OpenCode 先返回仍需等待 DeepSeek')
+  releaseBalance()
+  const [r1, r2] = await Promise.all([p1, p2])
+  validateUsagePayloadFixture(r1)
+  validateUsagePayloadFixture(r2)
+  assert.deepEqual(r1, r2)
+  assert.equal(env.calls.fetch.length, 1)
+  assert.equal(env.calls.getBalance.length, 1)
+
+  const r3 = await env.read(RG_USAGE_CLIENT_METADATA)
+  validateUsagePayloadFixture(r3)
+  assert.equal(env.calls.fetch.length, 2, '下一轮主动 read 必须重新查询 OpenCode')
+  assert.equal(env.calls.getBalance.length, 2, '下一轮主动 read 必须重新查询 DeepSeek')
+  assert.equal(env.calls.credentialDescribe.length, 2, '下一轮必须重新解析凭据')
+  assert.equal(env.calls.credentialResolve.length, 2)
+})
+
+await contractCase('usage 4.4b：Promise.allSettled provider 隔离——失败/拒绝/超时一方不覆盖另一方成功，安全错误无 secret', async () => {
+  let env = makeOpenCodeUsageTestEnv({
+    fetchImpl: async () => { throw new TypeError(`network failed ${RG_USAGE_SECRET_SENTINEL}`) },
+    deepseekAccount: { getBalance: async () => cloneFixture(RG_DEEPSEEK_BALANCE_FIXTURE) },
+  })
+  let payload = await env.read(RG_USAGE_CLIENT_METADATA)
+  validateUsagePayloadFixture(payload)
+  assert.equal(payload.providers[0].kind, 'error')
+  assert.equal(payload.providers[0].error.code, 'network')
+  assert.deepEqual(payload.providers[1], {
+    provider: 'deepseek-account', kind: 'wallets', queriedAt: RG_USAGE_QUERIED_AT, wallets: RG_DEEPSEEK_WALLETS,
+  }, 'OpenCode 失败不得覆盖 DeepSeek 成功')
+  assert.equal(JSON.stringify(payload).includes(RG_USAGE_SECRET_SENTINEL), false)
+
+  env = makeOpenCodeUsageTestEnv({
+    deepseekAccount: { getBalance: async () => { throw new Error(`balance failed ${RG_USAGE_SECRET_SENTINEL}`) } },
+  })
+  payload = await env.read(RG_USAGE_CLIENT_METADATA)
+  validateUsagePayloadFixture(payload)
+  assert.equal(payload.providers[0].kind, 'usage-windows')
+  assert.deepEqual(payload.providers[0].windows, RG_OPENCODE_WINDOWS,
+    'DeepSeek 失败不得覆盖 OpenCode 成功窗口')
+  assert.equal(payload.providers[1].kind, 'error')
+  assert.equal(payload.providers[1].error.code, 'unavailable')
+  assert.equal(JSON.stringify(payload).includes(RG_USAGE_SECRET_SENTINEL), false)
+
+  env = makeOpenCodeUsageTestEnv({
+    describeThrows: true,
+    deepseekAccount: { getBalance: async () => cloneFixture(RG_DEEPSEEK_BALANCE_FIXTURE) },
+  })
+  payload = await env.read(RG_USAGE_CLIENT_METADATA)
+  validateUsagePayloadFixture(payload)
+  assert.equal(payload.providers[0].kind, 'error')
+  assert.equal(payload.providers[0].error.code, 'unavailable')
+  assert.equal(payload.providers[1].kind, 'wallets')
+  assert.equal(JSON.stringify(payload).includes(RG_USAGE_SECRET_SENTINEL), false)
+
+  const hostSource = readFileSync(fileURLToPath(new URL('../lib/usage-host.js', import.meta.url)), 'utf8')
+  assert.ok(hostSource.includes('Promise.allSettled'), 'provider 隔离必须走 Promise.allSettled')
+})
+
+await contractCase('usage 4.4c：secret 不进 payload/error/日志/客户端文本；无自动路由写入、scope mutation、HTTP 或私有 grant', async () => {
+  const env = makeOpenCodeUsageTestEnv({
+    credentialsRefs: { OPENCODE_API_KEY: { value: RG_USAGE_SECRET_SENTINEL, source: 'project-env' } },
+    deepseekAccount: { getBalance: async () => cloneFixture(RG_DEEPSEEK_BALANCE_FIXTURE) },
+  })
+  const payload = await env.read(RG_USAGE_CLIENT_METADATA)
+  validateUsagePayloadFixture(payload)
+  assert.equal(env.calls.fetch[0].init.headers.Authorization, `Bearer ${RG_USAGE_SECRET_SENTINEL}`,
+    'Key 只允许出现在 Host 发往固定 origin 的请求头')
+  const text = JSON.stringify(payload)
+  for (const forbidden of [RG_USAGE_SECRET_SENTINEL, 'Bearer', 'Authorization', 'masked-', 'source', 'project-env']) {
+    assert.equal(text.includes(forbidden), false, `payload 不得包含 ${forbidden}`)
+  }
+  assertNoUsageSecret(payload, 'usage host payload')
+
+  for (const file of ['usage-contract.js', 'usage-remote.js', 'usage-host.js']) {
+    const source = readFileSync(fileURLToPath(new URL(`../lib/${file}`, import.meta.url)), 'utf8')
+    for (const banned of ['process.env', 'resolveCredentialRef', 'readRecord', 'describeRecord',
+      'startSignIn', 'signOut', 'webServer', 'registerUpgrade', 'registerFallback', 'createServer',
+      'scope.mutate', 'localStorage', 'registerPolicy']) {
+      assert.equal(source.includes(banned), false, `${file} 不得出现 ${banned}`)
+    }
+    assert.equal(source.includes(RG_USAGE_SECRET_SENTINEL), false, `${file} 源码不得硬编码测试 sentinel`)
+  }
+  const remoteSource = readFileSync(fileURLToPath(new URL('../lib/usage-remote.js', import.meta.url)), 'utf8')
+  assert.equal(remoteSource.includes('fetch('), false, 'Remote 模块不得自行发 HTTP/fetch')
+  const contractSource = readFileSync(fileURLToPath(new URL('../lib/usage-contract.js', import.meta.url)), 'utf8')
+  assert.equal(/from\s+['"]zod['"]|from\s+['"]@deepseek-ai\/cordis['"]/.test(contractSource), false)
+})
+
+// --- refresh-model-catalog-and-add-balances / 5.1：controller usage 生命周期 ---
+function makeDeferredUsageReader() {
+  const pending = []
+  let calls = 0
+  return {
+    pending,
+    calls: () => calls,
+    reader: () => {
+      calls += 1
+      return new Promise((resolve, reject) => { pending.push({ resolve, reject }) })
+    },
+  }
+}
+
+function makeUsagePayloadVariant({ openPercent = 30, cnyBalance = '500.0000' } = {}) {
+  const payload = cloneFixture(RG_USAGE_SUCCESS_PAYLOAD)
+  payload.providers[0].windows[0].percent = openPercent
+  payload.providers[1].wallets[0].balance = cnyBalance
+  return payload
+}
+
+function makeUsageOkResponse(providersOrPayload) {
+  const providers = Array.isArray(providersOrPayload)
+    ? providersOrPayload
+    : providersOrPayload?.providers
+  return { ok: true, value: { version: 1, providers: Array.isArray(providers) ? providers : [] } }
+}
+
+async function enableUsageForTest(controller, reader) {
+  controller.setUsageChannel(reader.reader)
+  controller.setUsageActive(true)
+  controller.setUsageEnabled(true)
+}
+
+await contractCase('controller 5.1a：默认关/未激活零 RPC；开启且 active 才 read；SWR 旧值与可能过期；手动刷新门槛', async () => {
+  const scope = makeFakeScope({ value: SECTION_ALL(), base: SECTION_ALL(), user: undefined })
+  const controller = new RolegroupCardController(scope, IDLE_CTX())
+  const face = controller.inject()
+  const reader = makeDeferredUsageReader()
+  try {
+    let usage = face.hooks.rolegroupCard.getSnapshot().usage
+    assert.deepEqual(usage, {
+      enabled: false, active: false, status: 'idle', error: null, channelAvailable: false,
+      modelSettingsAvailable: false, providers: [],
+    })
+    controller.setUsageChannel(reader.reader)
+    assert.equal(reader.calls(), 0, 'setUsageChannel/mount 本身不得 read')
+    usage = face.hooks.rolegroupCard.getSnapshot().usage
+    assert.equal(usage.channelAvailable, true)
+    assert.equal(usage.providers.length, 0)
+
+    controller.setUsageActive(true)
+    assert.equal(reader.calls(), 0, '未开启总开关时 active 也不得 read')
+    await controller.refreshUsage()
+    assert.equal(reader.calls(), 0, '关闭状态手动刷新也零 RPC')
+    assert.equal(controller.usageEnabled, false)
+    assert.equal(controller.projection().usage.providers.length, 0)
+
+    controller.setUsageEnabled(true)
+    assert.equal(reader.calls(), 1, '开启且 active 且有 reader 时立即 read 一次')
+    assert.equal(reader.pending.length, 1)
+    usage = face.hooks.rolegroupCard.getSnapshot().usage
+    assert.equal(usage.status, 'loading')
+    assert.deepEqual(usage.providers, [], '首次加载无旧值时不得伪造数据')
+    reader.pending[0].resolve(makeUsageOkResponse(cloneFixture(RG_USAGE_SUCCESS_PAYLOAD)))
+    await flushMicrotasks()
+    usage = face.hooks.rolegroupCard.getSnapshot().usage
+    assert.equal(usage.status, 'ready')
+    assert.equal(usage.error, null)
+    assert.deepEqual(usage.providers.map((item) => item.provider), ['opencode-go', 'deepseek-account'])
+    assert.deepEqual(usage.providers.map((item) => item.kind), ['usage-windows', 'wallets'])
+    assert.equal(usage.providers.every((item) => item.possiblyExpired === false), true)
+    assert.deepEqual(usage.providers[0].windows, RG_OPENCODE_WINDOWS)
+    assert.deepEqual(usage.providers[1].wallets, RG_DEEPSEEK_WALLETS)
+
+    const manual = controller.refreshUsage()
+    assert.equal(reader.calls(), 2, 'enabled&&active 手动刷新恰好 +1')
+    usage = face.hooks.rolegroupCard.getSnapshot().usage
+    assert.equal(usage.status, 'loading')
+    assert.deepEqual(usage.providers.map((item) => item.possiblyExpired), [true, true],
+      '新查询期间展示已接受私有 last-good 并标可能过期')
+    assert.deepEqual(usage.providers[0].windows, RG_OPENCODE_WINDOWS)
+    reader.pending[1].resolve(makeUsageOkResponse(makeUsagePayloadVariant({ openPercent: 44, cnyBalance: '999.0000' })))
+    await manual
+    usage = face.hooks.rolegroupCard.getSnapshot().usage
+    assert.equal(usage.status, 'ready')
+    assert.equal(usage.providers[0].windows[0].percent, 44)
+    assert.equal(usage.providers[1].wallets[0].balance, '999.0000')
+    assert.deepEqual(usage.providers.map((item) => item.possiblyExpired), [false, false])
+
+    controller.setUsageActive(false)
+    usage = face.hooks.rolegroupCard.getSnapshot().usage
+    assert.deepEqual(usage.providers, [], '离开 usage tab 公开投影立即隐藏全部数值')
+    assert.equal(controller.usageEnabled, true, '离开 tab 不重置总开关')
+    await controller.refreshUsage()
+    assert.equal(reader.calls(), 2, '未 active 时手动刷新不得发 RPC')
+    controller.setUsageActive(true)
+    assert.equal(reader.calls(), 3, '返回 active 且仍开启时发起新查询')
+    usage = face.hooks.rolegroupCard.getSnapshot().usage
+    assert.equal(usage.status, 'loading')
+    assert.deepEqual(usage.providers.map((item) => item.possiblyExpired), [true, true])
+    reader.pending[2].resolve({ ok: false, error: { code: 'unavailable', message: RG_USAGE_SECRET_SENTINEL } })
+    await flushMicrotasks()
+    usage = face.hooks.rolegroupCard.getSnapshot().usage
+    assert.equal(usage.status, 'error')
+    assert.equal(usage.error.code, 'unavailable')
+    assert.equal(JSON.stringify(usage).includes(RG_USAGE_SECRET_SENTINEL), false)
+    assert.deepEqual(usage.providers.map((item) => item.provider), ['opencode-go', 'deepseek-account'])
+    assert.deepEqual(usage.providers.map((item) => item.possiblyExpired), [true, true],
+      '整轮失败保留双方 last-good 并标可能过期')
+  } finally {
+    controller.dispose()
+  }
+})
+
+await contractCase('controller 5.1b：setUsageChannel 在 enabled&&active 已恢复时仍零 read；unavailable fail closed 与手动刷新', async () => {
+  const scope = makeFakeScope({ value: SECTION_ALL(), base: SECTION_ALL(), user: undefined })
+  const controller = new RolegroupCardController(scope, IDLE_CTX())
+  const face = controller.inject()
+  const reader = makeDeferredUsageReader()
+  try {
+    controller.setUsageActive(true)
+    controller.setUsageEnabled(true)
+    assert.equal(reader.calls(), 0)
+    assert.equal(controller.projection().usage.status, 'idle')
+    controller.setUsageChannel(reader.reader)
+    assert.equal(reader.calls(), 0, '即使 enabled&&active 已为真，setUsageChannel/mount 也不得自动 read')
+    assert.equal(controller.projection().usage.channelAvailable, true)
+    assert.deepEqual(controller.projection().usage.providers, [])
+    const first = controller.refreshUsage()
+    assert.equal(reader.calls(), 1, '用户手动刷新才发起首读')
+    reader.pending[0].resolve(makeUsageOkResponse(cloneFixture(RG_USAGE_SUCCESS_PAYLOAD)))
+    await first
+    assert.equal(controller.projection().usage.status, 'ready')
+    const before = cloneFixture(controller.usageByProvider.get('opencode-go'))
+
+    controller.setUsageChannelUnavailable('channel-unavailable')
+    let usage = face.hooks.rolegroupCard.getSnapshot().usage
+    assert.equal(usage.channelAvailable, false)
+    assert.equal(usage.status, 'unavailable')
+    assert.equal(usage.error.code, 'channel-unavailable')
+    assert.deepEqual(usage.providers.map((item) => item.possiblyExpired), [true, true],
+      'channel 不可用时保留 last-good 并标过期')
+    await controller.refreshUsage()
+    assert.equal(reader.calls(), 1, '无 reader 时手动刷新不得 RPC')
+    assert.equal(controller.projection().usage.status, 'unavailable')
+    assert.deepEqual(controller.usageByProvider.get('opencode-go'), before)
+    assert.deepEqual(controller.usageByProvider.get('deepseek-account'), RG_USAGE_WALLET_ENTRY)
+
+    const secondReader = makeDeferredUsageReader()
+    controller.setUsageChannel(secondReader.reader)
+    assert.equal(secondReader.calls(), 0, 'enabled&&active 已为真时重新 setUsageChannel 仍不得 read')
+    usage = face.hooks.rolegroupCard.getSnapshot().usage
+    assert.equal(usage.channelAvailable, true)
+    const secondManual = controller.refreshUsage()
+    assert.equal(secondReader.calls(), 1)
+    secondReader.pending[0].resolve(makeUsageOkResponse(makeUsagePayloadVariant({ openPercent: 55, cnyBalance: '123.0000' })))
+    await secondManual
+    await flushMicrotasks()
+    usage = face.hooks.rolegroupCard.getSnapshot().usage
+    assert.equal(usage.status, 'ready')
+    assert.equal(usage.providers[0].windows[0].percent, 55)
+    assert.equal(usage.providers[1].wallets[0].balance, '123.0000')
+  } finally {
+    controller.dispose()
+  }
+})
+
+await contractCase('controller 5.1c：同 controller 重开保留 usageEnabled；new controller 读取已存偏好；关闭/离开作废迟到成功/失败/partial', async () => {
+  for (const variant of ['success', 'failure', 'partial']) {
+    const scope = makeScopeWithUsageRoles()
+    const controller = new RolegroupCardController(scope, IDLE_CTX())
+    const face = controller.inject()
+    const reader = makeDeferredUsageReader()
+    try {
+      await enableUsageForTest(controller, reader)
+      reader.pending[0].resolve(makeUsageOkResponse(cloneFixture(RG_USAGE_SUCCESS_PAYLOAD)))
+      await flushMicrotasks()
+      const acceptedBefore = cloneFixture([...controller.usageByProvider.entries()])
+      const notices = []
+      const unsubscribe = face.hooks.rolegroupCard.subscribe(() => { notices.push(1) })
+      await flushMicrotasks()
+      notices.length = 0 // 忽略首次订阅触发的目录懒加载发布，仅计数 usage 发布
+      const lateInFlight = controller.refreshUsage()
+      assert.equal(reader.calls(), 2)
+      controller.setUsageActive(false)
+      const afterLeave = cloneFixture(face.hooks.rolegroupCard.getSnapshot())
+      const noticeCount = notices.length
+      const acceptedAfterLeave = cloneFixture([...controller.usageByProvider.entries()])
+      if (variant === 'success') {
+        reader.pending[1].resolve(makeUsageOkResponse(makeUsagePayloadVariant({ openPercent: 88, cnyBalance: '888.0000' })))
+      } else if (variant === 'failure') {
+        reader.pending[1].reject(new Error(`late failure ${RG_USAGE_SECRET_SENTINEL}`))
+      } else {
+        reader.pending[1].resolve(makeUsageOkResponse([
+          { ...cloneFixture(RG_USAGE_WINDOW_ENTRY), windows: cloneFixture(RG_OPENCODE_WINDOWS).map((window) => ({ ...window, percent: 77 })) },
+          {
+            provider: 'deepseek-account', kind: 'error', queriedAt: RG_USAGE_QUERIED_AT,
+            error: { code: 'no-entitlement', message: 'late partial error' },
+          },
+        ]))
+      }
+      await lateInFlight
+      await flushMicrotasks()
+      assert.equal(notices.length, noticeCount, `${variant}: 离开后迟到结算零发布`)
+      assert.deepEqual(face.hooks.rolegroupCard.getSnapshot(), afterLeave, `${variant}: 公开投影不变`)
+      assert.deepEqual([...controller.usageByProvider.entries()], acceptedAfterLeave,
+        `${variant}: 迟到结果不得写私有 last-good`)
+      assert.deepEqual([...controller.usageByProvider.entries()], acceptedBefore)
+      assert.deepEqual(controller.projection().usage.providers, [])
+      assert.equal(controller.usageEnabled, true, '同 controller 离开 tab 保留总开关')
+
+      controller.setUsageActive(true)
+      assert.equal(reader.calls(), 3, '同一 controller 重开 tab 仍可查询')
+      assert.deepEqual(controller.projection().usage.providers.map((item) => item.possiblyExpired), [true, true],
+        '重开不会看到迟到代，只展示此前已接受 last-good 并标过期')
+      reader.pending[2].resolve(makeUsageOkResponse(cloneFixture(RG_USAGE_SUCCESS_PAYLOAD)))
+      await flushMicrotasks()
+      assert.equal(controller.projection().usage.status, 'ready')
+
+      const closeInFlight = controller.refreshUsage()
+      assert.equal(reader.calls(), 4)
+      controller.setUsageEnabled(false)
+      const afterClose = cloneFixture(face.hooks.rolegroupCard.getSnapshot())
+      const closeNotices = notices.length
+      const acceptedAtClose = cloneFixture([...controller.usageByProvider.entries()])
+      reader.pending[3].resolve(makeUsageOkResponse(makeUsagePayloadVariant({ openPercent: 99, cnyBalance: '9999.0000' })))
+      await closeInFlight
+      await flushMicrotasks()
+      assert.equal(notices.length, closeNotices, `${variant}: 关闭总开关后迟到结算零发布`)
+      assert.deepEqual(face.hooks.rolegroupCard.getSnapshot(), afterClose)
+      assert.deepEqual([...controller.usageByProvider.entries()], acceptedAtClose)
+      assert.deepEqual(controller.projection().usage.providers, [])
+      assert.equal(controller.usageEnabled, false)
+      controller.setUsageEnabled(true)
+      assert.equal(reader.calls(), 5, '重新开启且 active 时发起新查询')
+      assert.deepEqual(controller.projection().usage.providers.map((item) => item.possiblyExpired), [true, true])
+      reader.pending[4].resolve(makeUsageOkResponse(cloneFixture(RG_USAGE_SUCCESS_PAYLOAD)))
+      await flushMicrotasks()
+      assert.equal(controller.projection().usage.status, 'ready')
+
+      const freshController = new RolegroupCardController(scope, IDLE_CTX())
+      try {
+        assert.equal(freshController.usageEnabled, true, 'new controller 必须读取 settings 中已保存的开启偏好')
+        assert.equal(freshController.usageActive, false)
+        assert.deepEqual(freshController.projection().usage.providers, [])
+      } finally {
+        freshController.dispose()
+      }
+      unsubscribe()
+    } finally {
+      controller.dispose()
+    }
+  }
+})
+
+await contractCase('controller 5.1d：按 provider 合并——成功 kind 替换 last-good；error 留旧值标过期不伤另一 provider；整轮失败双方过期；忽略非白名单', async () => {
+  const scope = makeScopeWithUsageRoles()
+  const controller = new RolegroupCardController(scope, IDLE_CTX())
+  const face = controller.inject()
+  const reader = makeDeferredUsageReader()
+  try {
+    await enableUsageForTest(controller, reader)
+    reader.pending[0].resolve(makeUsageOkResponse(cloneFixture(RG_USAGE_SUCCESS_PAYLOAD)))
+    await flushMicrotasks()
+    assert.equal(controller.projection().usage.providers[0].kind, 'usage-windows')
+    assert.equal(controller.projection().usage.providers[1].kind, 'wallets')
+
+    const merge = controller.refreshUsage()
+    reader.pending[1].resolve(makeUsageOkResponse([
+      {
+        provider: 'opencode-go', kind: 'error', queriedAt: RG_USAGE_QUERIED_AT,
+        error: { code: 'invalid-key', message: 'OpenCode API key is invalid' },
+      },
+      {
+        provider: 'deepseek-account', kind: 'wallets', queriedAt: RG_USAGE_QUERIED_AT,
+        wallets: [{ wallet: 'recharge', currency: 'CNY', balance: '777.0000' }],
+      },
+    ]))
+    await merge
+    let usage = face.hooks.rolegroupCard.getSnapshot().usage
+    assert.equal(usage.status, 'ready')
+    assert.equal(usage.providers[0].kind, 'usage-windows', 'OpenCode error 保留旧 last-good')
+    assert.deepEqual(usage.providers[0].windows, RG_OPENCODE_WINDOWS)
+    assert.equal(usage.providers[0].possiblyExpired, true)
+    assert.equal(usage.providers[0].stale, true)
+    assert.equal(usage.providers[1].wallets[0].balance, '777.0000', 'DeepSeek 成功不被另一 provider 失败覆盖')
+    assert.equal(usage.providers[1].possiblyExpired, false)
+
+    const replaceWithStates = controller.refreshUsage()
+    reader.pending[2].resolve(makeUsageOkResponse([
+      { provider: 'opencode-go', kind: 'unconfigured', reason: 'missing-credentials' },
+      {
+        provider: 'deepseek-account', kind: 'error', queriedAt: RG_USAGE_QUERIED_AT,
+        error: { code: 'no-entitlement', message: 'OpenCode Go is not available for this key' },
+      },
+    ]))
+    await replaceWithStates
+    usage = face.hooks.rolegroupCard.getSnapshot().usage
+    assert.equal(usage.providers[0].kind, 'unconfigured', 'unconfigured 替换对应 last-good')
+    assert.equal(usage.providers[0].configured, false)
+    assert.equal(usage.providers[1].kind, 'wallets', 'DeepSeek error 保留旧值')
+    assert.equal(usage.providers[1].wallets[0].balance, '777.0000')
+    assert.equal(usage.providers[1].possiblyExpired, true)
+    assert.equal(usage.providers[1].stale, true)
+
+    const replaceWithUnsupported = controller.refreshUsage()
+    reader.pending[3].resolve(makeUsageOkResponse([
+      { provider: 'opencode-go', kind: 'unsupported', reason: 'current-auth-not-queryable' },
+      { provider: 'deepseek-account', kind: 'unconfigured', reason: 'missing-credentials' },
+    ]))
+    await replaceWithUnsupported
+    usage = face.hooks.rolegroupCard.getSnapshot().usage
+    assert.equal(usage.providers[0].kind, 'unsupported')
+    assert.equal(usage.providers[0].possiblyExpired, false)
+    assert.equal(usage.providers[1].kind, 'unconfigured')
+    assert.equal(usage.providers[1].configured, false)
+
+    const ignoreUnknown = controller.refreshUsage()
+    reader.pending[4].resolve(makeUsageOkResponse([
+      { provider: 'qwen-token-plan-cn', kind: 'usage-windows', queriedAt: RG_USAGE_QUERIED_AT, windows: RG_OPENCODE_WINDOWS },
+      { provider: 'deepseek-official', kind: 'wallets', queriedAt: RG_USAGE_QUERIED_AT, wallets: RG_DEEPSEEK_WALLETS },
+      { provider: 'unknown-provider', kind: 'unconfigured', reason: 'missing-profile' },
+      cloneFixture(RG_USAGE_WINDOW_ENTRY),
+      cloneFixture(RG_USAGE_WALLET_ENTRY),
+    ]))
+    await ignoreUnknown
+    usage = face.hooks.rolegroupCard.getSnapshot().usage
+    assert.deepEqual(usage.providers.map((item) => item.provider), ['opencode-go', 'deepseek-account'])
+    assert.deepEqual(usage.providers.map((item) => item.kind), ['usage-windows', 'wallets'])
+    assert.equal(JSON.stringify(usage).includes('qwen-token-plan-cn'), false)
+    assert.equal(JSON.stringify(usage).includes('deepseek-official'), false)
+    assert.equal(JSON.stringify(usage).includes('unknown-provider'), false)
+
+    const wholeFail = controller.refreshUsage()
+    reader.pending[5].resolve({ ok: false, error: { code: 'unavailable', message: RG_USAGE_SECRET_SENTINEL } })
+    await wholeFail
+    usage = face.hooks.rolegroupCard.getSnapshot().usage
+    assert.equal(usage.status, 'error')
+    assert.equal(usage.error.code, 'unavailable')
+    assert.equal(JSON.stringify(usage).includes(RG_USAGE_SECRET_SENTINEL), false)
+    assert.deepEqual(usage.providers.map((item) => item.possiblyExpired), [true, true],
+      '整个 reader 失败保留双方 last-good 并标过期')
+    assert.deepEqual(usage.providers[0].windows, RG_OPENCODE_WINDOWS)
+    assert.deepEqual(usage.providers[1].wallets, RG_DEEPSEEK_WALLETS)
+
+    const recover = controller.refreshUsage()
+    reader.pending[6].resolve(makeUsageOkResponse(cloneFixture(RG_USAGE_SUCCESS_PAYLOAD)))
+    await recover
+    usage = face.hooks.rolegroupCard.getSnapshot().usage
+    assert.equal(usage.status, 'ready')
+    assert.equal(usage.error, null)
+    assert.deepEqual(usage.providers.map((item) => item.possiblyExpired), [false, false])
+  } finally {
+    controller.dispose()
+  }
+
+  const firstErrorController = new RolegroupCardController(makeScopeWithUsageRoles(), IDLE_CTX())
+  const firstReader = makeDeferredUsageReader()
+  try {
+    await enableUsageForTest(firstErrorController, firstReader)
+    firstReader.pending[0].resolve(makeUsageOkResponse([
+      {
+        provider: 'opencode-go', kind: 'error', queriedAt: RG_USAGE_QUERIED_AT,
+        error: { code: 'invalid-key', message: 'OpenCode API key is invalid' },
+      },
+      cloneFixture(RG_USAGE_WALLET_ENTRY),
+    ]))
+    await flushMicrotasks()
+    const usage = firstErrorController.projection().usage
+    assert.equal(usage.providers[0].kind, 'error')
+    assert.equal(usage.providers[0].error.code, 'invalid-key')
+    assert.equal(usage.providers[0].possiblyExpired, false)
+    assert.equal(usage.providers[1].kind, 'wallets')
+  } finally {
+    firstErrorController.dispose()
+  }
+})
+
+function makeScopeWithUsageRoles() {
+  const base = SECTION_ALL()
+  const roles = base.roles.map((row) => ({
+    ...row,
+    provider: 'kimi-coding',
+    model: 'k3.1-pro',
+    fallbackModels: row.toolName === 'analyst'
+      ? ['opencode-go/qwen3.8-flash', 'qwen-token-plan-cn/qwen4-max']
+      : ['qwen-token-plan-cn/qwen4-max'],
+  }))
+  return makeFakeScope({ value: { enabled: true, roles }, base: SECTION_ALL(), user: undefined })
+}
+
+await contractCase('controller 5.1e：provider 角色关联来自 effectiveRows 主路由+每条 fallbackModels，不看草稿；仅无关且未配置可折叠', async () => {
+  const scope = makeScopeWithUsageRoles()
+  const controller = new RolegroupCardController(scope, IDLE_CTX())
+  const face = controller.inject()
+  const reader = makeDeferredUsageReader()
+  try {
+    await enableUsageForTest(controller, reader)
+    reader.pending[0].resolve(makeUsageOkResponse(cloneFixture(RG_USAGE_UNCONFIGURED_ENTRIES)))
+    await flushMicrotasks()
+    let usage = face.hooks.rolegroupCard.getSnapshot().usage
+    let opencode = usage.providers.find((item) => item.provider === 'opencode-go')
+    let deepseek = usage.providers.find((item) => item.provider === 'deepseek-account')
+    assert.equal(opencode.roleRelated, true, 'fallbackModels 中 opencode-go 也算角色相关')
+    assert.equal(opencode.collapsible, false)
+    assert.equal(deepseek.roleRelated, false)
+    assert.equal(deepseek.configured, false)
+    assert.equal(deepseek.collapsible, true)
+
+    face.editRole('analyst', 'provider', 'deepseek-account')
+    usage = face.hooks.rolegroupCard.getSnapshot().usage
+    deepseek = usage.providers.find((item) => item.provider === 'deepseek-account')
+    assert.equal(deepseek.roleRelated, false, '未保存草稿改 provider 不得改变关联集合')
+    assert.equal(deepseek.collapsible, true)
+    assert.equal(controller.draftRows().find((row) => row.toolName === 'analyst').provider, 'deepseek-account')
+
+    const configured = controller.refreshUsage()
+    reader.pending[1].resolve(makeUsageOkResponse(cloneFixture(RG_USAGE_SUCCESS_PAYLOAD)))
+    await configured
+    usage = face.hooks.rolegroupCard.getSnapshot().usage
+    assert.equal(usage.providers.every((item) => item.configured === true), true)
+    assert.equal(usage.providers.every((item) => item.collapsible === false), true,
+      '已配置 provider 即使无角色使用也不可折叠')
+  } finally {
+    controller.dispose()
+  }
+})
+
+await contractCase('controller 5.1f：全部 usage 开关/刷新/关闭/离开不改角色草稿、已存 rows、选择、fallback 或 scope', async () => {
+  const scope = makeCatalogIsolationScope()
+  const controller = new RolegroupCardController(scope, IDLE_CTX())
+  const face = controller.inject()
+  const reader = makeDeferredUsageReader()
+  try {
+    face.selectRole('coder')
+    face.editRole('coder', 'summary', 'usage isolation draft')
+    face.editRole('analyst', 'model', 'p-old-edited')
+    const expected = {
+      draftSerialized: JSON.stringify(controller.draftRows()),
+      draftRows: cloneFixture(controller.draftRows()),
+      selectedToolName: controller.selectedToolName,
+      effectiveRows: cloneFixture(controller.effectiveRows()),
+      savedValue: cloneFixture(scope.getSnapshot().value),
+      fallbacks: new Map(controller.draftRows().map((row) => [row.toolName, cloneFixture(row.fallbackModels)])),
+    }
+    let repairCalls = 0
+    const originalRepair = controller.repairSelection.bind(controller)
+    controller.repairSelection = (...args) => { repairCalls += 1; return originalRepair(...args) }
+    const assertIsolation = (stage) => {
+      assert.equal(repairCalls, 0, `${stage}: usage 不得调用 repairSelection`)
+      assert.equal(controller.projection().conflicted, false, `${stage}: 偏好保存不得制造角色草稿冲突`)
+      assert.equal(scope.calls.mutate.every((call) => call.ops.every((op) => op.path.join('/') === 'usageEnabled')), true,
+        `${stage}: usage 只允许写独立 usageEnabled 偏好，不得改 enabled/roles`)
+      assert.equal(scope.calls.unset.length, 0)
+      assert.equal(JSON.stringify(controller.draftRows()), expected.draftSerialized)
+      assert.deepEqual(controller.draftRows(), expected.draftRows)
+      assert.equal(controller.selectedToolName, expected.selectedToolName)
+      assert.deepEqual(controller.effectiveRows(), expected.effectiveRows)
+      const savedWithoutPreference = cloneFixture(scope.getSnapshot().value)
+      delete savedWithoutPreference.usageEnabled
+      assert.deepEqual(savedWithoutPreference, expected.savedValue, `${stage}: 角色配置字段不得变化`)
+      for (const row of controller.draftRows()) {
+        assert.deepEqual(row.fallbackModels, expected.fallbacks.get(row.toolName))
+      }
+    }
+    controller.setUsageChannel(reader.reader)
+    assertIsolation('set channel')
+    controller.setUsageActive(true)
+    assertIsolation('active on (closed switch)')
+    controller.setUsageEnabled(true)
+    assert.equal(reader.calls(), 1)
+    assertIsolation('enabled on/read start')
+    reader.pending[0].resolve(makeUsageOkResponse(cloneFixture(RG_USAGE_SUCCESS_PAYLOAD)))
+    await flushMicrotasks()
+    assertIsolation('success')
+    const failureRead = controller.refreshUsage()
+    reader.pending[1].resolve({ ok: false, error: { code: 'unavailable', message: 'fail' } })
+    await failureRead
+    await flushMicrotasks()
+    assertIsolation('whole error')
+    controller.setUsageActive(false)
+    assertIsolation('leave tab')
+    controller.setUsageActive(true)
+    assert.equal(reader.calls(), 3)
+    reader.pending[2].resolve(makeUsageOkResponse(cloneFixture(RG_USAGE_UNCONFIGURED_ENTRIES)))
+    await flushMicrotasks()
+    assertIsolation('unconfigured')
+    controller.setUsageEnabled(false)
+    assertIsolation('disable')
+    controller.setUsageEnabled(true)
+    reader.pending[3].resolve(makeUsageOkResponse(cloneFixture(RG_USAGE_SUCCESS_PAYLOAD)))
+    await flushMicrotasks()
+    assertIsolation('reenable')
+    assert.equal(scope.calls.mutate.length, 3, '开关 true→false→true 只产生三次独立偏好保存')
+    assert.deepEqual(scope.calls.mutate.map((call) => call.ops), [
+      [{ op: 'set', path: ['usageEnabled'], value: true }],
+      [{ op: 'set', path: ['usageEnabled'], value: false }],
+      [{ op: 'set', path: ['usageEnabled'], value: true }],
+    ])
+  } finally {
+    controller.dispose()
+  }
+})
+
+// --- refresh-model-catalog-and-add-balances / 5.2：client usage Remote mount 与 metadata ---
+function makeUsageClientCtx({
+  accountUi = undefined,
+  modules = undefined,
+  ctxModules = undefined,
+  localeActive = 'zh-CN',
+  mountImpl = null,
+  remoteUsage = undefined,
+  includeMount = true,
+} = {}) {
+  const calls = { mount: [], read: [], accountUiLocale: [], get: [] }
+  const remoteUsageService = remoteUsage ?? {
+    read: async (metadata) => {
+      calls.read.push(metadata)
+      return { ok: true, value: { version: 1, providers: cloneFixture(RG_USAGE_SUCCESS_PAYLOAD).providers } }
+    },
+  }
+  const ctx = {
+    locale: { getSnapshot: () => ({ active: localeActive }) },
+    get(name) {
+      calls.get.push(name)
+      if (name === 'remote.rolegroupUsage') return remoteUsageService
+      if (name === 'accountUi') return accountUi
+      if (name === 'modules') return ctxModules
+      return undefined
+    },
+    ...(modules === undefined ? {} : { modules }),
+  }
+  if (includeMount) {
+    ctx.remote = {
+      $mount: async (contribution) => {
+        calls.mount.push(contribution)
+        if (mountImpl !== null) return mountImpl(contribution)
+        return async () => { calls.mountDisposed = true }
+      },
+    }
+  } else {
+    ctx.remote = {}
+  }
+  return { ctx, calls, remoteUsageService }
+}
+
+await contractCase('client-index 5.2a：usage mount 零 read（即使 enabled&&active 已真）；accountUi 元数据优先且仅三字段；手动刷新读一次', async () => {
+  const indexModule = await import('../src/client/index.js')
+  const scope = makeFakeScope({ value: SECTION_ALL(), base: SECTION_ALL(), user: undefined })
+  const controller = new RolegroupCardController(scope, IDLE_CTX())
+  const accountUi = {
+    clientMetadata(locale) {
+      clientCalls.push(locale)
+      return {
+        version: '0.3.0-rc.4',
+        locale,
+        timezoneOffsetSeconds: 28800,
+        apiKey: RG_USAGE_SECRET_SENTINEL,
+        token: RG_USAGE_SECRET_SENTINEL,
+      }
+    },
+  }
+  const clientCalls = []
+  const { ctx, calls } = makeUsageClientCtx({
+    accountUi,
+    modules: { manifest: { release: { version: '9.9.9-wrong-modules-version' } } },
+  })
+  try {
+    controller.setUsageActive(true)
+    controller.setUsageEnabled(true)
+    assert.equal(controller.usageReader, undefined)
+    const cleanup = indexModule.installUsageClient(ctx, controller)
+    assert.equal(typeof cleanup, 'function')
+    await flushMicrotasks()
+    assert.equal(calls.mount.length, 1)
+    assert.equal(calls.mount[0].package, 'dsh-rolegroup-usage')
+    assert.equal(calls.mount[0].descriptors[0].id, 'dsh-rolegroup#rolegroupUsage/read')
+    assert.equal(calls.read.length, 0, 'mount 成功本身绝不得 read（即使 enabled&&active 已恢复）')
+    assert.equal(controller.projection().usage.channelAvailable, true)
+    assert.equal(controller.projection().usage.status, 'idle')
+    assert.equal(controller.projection().usage.providers.length, 0)
+    const manual = controller.refreshUsage()
+    await flushMicrotasks()
+    assert.equal(calls.read.length, 1, '用户手动刷新才发一次 read')
+    assert.deepEqual(clientCalls, ['zh-CN'])
+    const metadata = calls.read[0]
+    assert.deepEqual(metadata, { version: '0.3.0-rc.4', locale: 'zh-CN', timezoneOffsetSeconds: 28800 })
+    assert.deepEqual(Object.keys(metadata).sort(), ['locale', 'timezoneOffsetSeconds', 'version'])
+    assert.equal(JSON.stringify(metadata).includes(RG_USAGE_SECRET_SENTINEL), false)
+    assert.equal(calls.read[0].version, '0.3.0-rc.4', '优先 accountUi，不得被 modules 版本覆盖')
+    await manual
+    assert.equal(controller.projection().usage.status, 'ready')
+    assert.equal(controller.projection().usage.providers.length, 2)
+    cleanup()
+    cleanup()
+    assert.equal(controller.usageReader, undefined, 'cleanup 清理 reader 引用')
+    assert.equal(controller.projection().usage.channelAvailable, false)
+    assert.equal(calls.mountDisposed, true)
+  } finally {
+    controller.dispose()
+  }
+})
+
+await contractCase('client-index 5.2b：metadata 回退 modules/ctx.get("modules")+本地时区（UTC+8=28800），不用 PLUGIN_VERSION；版本缺失安全失败零 read', async () => {
+  const indexModule = await import('../src/client/index.js')
+  const fakeNow = { getTimezoneOffset: () => -480 }
+  const fromModules = indexModule.resolveUsageClientMetadata({
+    locale: { getSnapshot: () => ({ active: 'en-US' }) },
+    get: () => undefined,
+    modules: { manifest: { release: { version: '0.3.0-rc.4' } } },
+  }, fakeNow)
+  assert.deepEqual(fromModules, { version: '0.3.0-rc.4', locale: 'en-US', timezoneOffsetSeconds: 28800 })
+  assert.deepEqual(Object.keys(fromModules).sort(), ['locale', 'timezoneOffsetSeconds', 'version'])
+  assert.equal(fromModules.timezoneOffsetSeconds, 28800, '上海 UTC+8 必须为 28800')
+
+  const fromCtxModules = indexModule.resolveUsageClientMetadata({
+    locale: { getSnapshot: () => ({ active: 'zh-CN' }) },
+    get: (name) => (name === 'modules' ? { manifest: { release: { version: '0.3.0-rc.5' } } } : undefined),
+  }, { getTimezoneOffset: () => 300 })
+  assert.deepEqual(fromCtxModules, { version: '0.3.0-rc.5', locale: 'zh-CN', timezoneOffsetSeconds: -18000 })
+
+  const accountUiInvalid = {
+    locale: { getSnapshot: () => ({ active: 'zh-CN' }) },
+    get: (name) => (name === 'accountUi'
+      ? { clientMetadata: () => ({ version: '', locale: 'zh-CN', timezoneOffsetSeconds: 0 }) }
+      : undefined),
+    modules: { manifest: { release: { version: '0.3.0-rc.4' } } },
+  }
+  assert.deepEqual(indexModule.resolveUsageClientMetadata(accountUiInvalid, fakeNow),
+    { version: '0.3.0-rc.4', locale: 'zh-CN', timezoneOffsetSeconds: 28800 },
+    'accountUi 无效时回退 modules 元数据')
+  assert.equal(indexModule.resolveUsageClientMetadata({
+    locale: { getSnapshot: () => ({ active: 'zh-CN' }) }, get: () => undefined,
+  }, fakeNow), undefined, 'version 不可得必须安全失败而非用 PLUGIN_VERSION')
+  assert.equal(indexModule.resolveUsageClientMetadata({
+    locale: { getSnapshot: () => ({}) },
+    get: () => undefined,
+    modules: { manifest: { release: { version: '0.3.0-rc.4' } } },
+  }, fakeNow), undefined, 'active locale 不可得也必须失败')
+  const indexSource = readFileSync(fileURLToPath(new URL('../src/client/index.js', import.meta.url)), 'utf8')
+  assert.equal(indexSource.includes('PLUGIN_VERSION'), false, '不得用插件版本冒充 DSH 版本')
+
+  const scope = makeFakeScope({ value: SECTION_ALL(), base: SECTION_ALL(), user: undefined })
+  const controller = new RolegroupCardController(scope, IDLE_CTX())
+  try {
+    controller.setUsageActive(true)
+    controller.setUsageEnabled(true)
+    const { ctx, calls } = makeUsageClientCtx({
+      localeActive: 'zh-CN',
+      accountUi: undefined,
+      modules: { manifest: { release: {} } },
+    })
+    const cleanup = indexModule.installUsageClient(ctx, controller)
+    await flushMicrotasks()
+    assert.equal(calls.read.length, 0)
+    await controller.refreshUsage()
+    assert.equal(calls.read.length, 0, 'metadata 不可得时不得调用 remote.read')
+    const usage = controller.projection().usage
+    assert.equal(usage.status, 'error')
+    assert.equal(usage.error.code, 'metadata-unavailable')
+    cleanup()
+  } finally {
+    controller.dispose()
+  }
+})
+
+await contractCase('client-index 5.2c：mount 缺失/失败 fail closed；迟到 mount 在 cleanup 后回收且不设 reader', async () => {
+  const indexModule = await import('../src/client/index.js')
+  const scope = makeFakeScope({ value: SECTION_ALL(), base: SECTION_ALL(), user: undefined })
+
+  const failed = new RolegroupCardController(scope, IDLE_CTX())
+  try {
+    const { ctx, calls } = makeUsageClientCtx({
+      mountImpl: async () => { throw new Error(`mount failed ${RG_USAGE_SECRET_SENTINEL}`) },
+    })
+    const cleanup = indexModule.installUsageClient(ctx, failed)
+    await flushMicrotasks()
+    const usage = failed.projection().usage
+    assert.equal(usage.channelAvailable, false)
+    assert.equal(usage.status, 'unavailable')
+    assert.equal(usage.error.code, 'mount-failed')
+    assert.equal(JSON.stringify(usage).includes(RG_USAGE_SECRET_SENTINEL), false)
+    assert.equal(calls.read.length, 0)
+    cleanup()
+    cleanup()
+  } finally {
+    failed.dispose()
+  }
+
+  const missing = new RolegroupCardController(scope, IDLE_CTX())
+  try {
+    const { ctx, calls } = makeUsageClientCtx({ includeMount: false })
+    const cleanup = indexModule.installUsageClient(ctx, missing)
+    await flushMicrotasks()
+    assert.equal(missing.projection().usage.status, 'unavailable')
+    assert.equal(missing.projection().usage.error.code, 'mount-unavailable')
+    assert.equal(calls.read.length, 0)
+    assert.equal(typeof cleanup, 'function')
+    cleanup()
+  } finally {
+    missing.dispose()
+  }
+
+  const late = new RolegroupCardController(scope, IDLE_CTX())
+  try {
+    late.setUsageActive(true)
+    late.setUsageEnabled(true)
+    let resolveMount
+    const mountPromise = new Promise((resolve) => { resolveMount = resolve })
+    let disposeCalls = 0
+    const { ctx, calls } = makeUsageClientCtx({
+      mountImpl: () => mountPromise,
+    })
+    const cleanup = indexModule.installUsageClient(ctx, late)
+    cleanup()
+    cleanup()
+    resolveMount(async () => { disposeCalls += 1 })
+    await flushMicrotasks()
+    assert.equal(disposeCalls, 1, 'cleanup 后迟到 mount 必须立即回收')
+    assert.equal(late.usageReader, undefined, '迟到 mount 不得设置 reader')
+    assert.equal(late.projection().usage.channelAvailable, false)
+    assert.equal(calls.read.length, 0)
+    await late.refreshUsage()
+    assert.equal(calls.read.length, 0)
+  } finally {
+    late.dispose()
+  }
+})
+
+await contractCase('client-index 5.2d：apply/cleanup 两轮 reader 不泄漏；usage 偏好跨重载保留、主动关闭清除；inject 严格 5 项', async () => {
+  const indexModule = await import('../src/client/index.js')
+  assert.deepEqual(indexModule.inject, ['slots', 'locale', 'remote', 'remote.models', 'configForms'])
+  const scope = makeFakeScope({ value: { enabled: false, roles: [] }, base: { enabled: false, roles: [] }, user: undefined })
+  const originalSetUsageChannel = RolegroupCardController.prototype.setUsageChannel
+  const previousStub = globalThis.__dshRgStubImport
+  const controllers = []
+  let captured
+  RolegroupCardController.prototype.setUsageChannel = function setUsageChannel(reader) {
+    captured = this
+    return originalSetUsageChannel.call(this, reader)
+  }
+  globalThis.__dshRgStubImport = () => Promise.reject(new Error('node: no react'))
+  try {
+    for (let round = 0; round < 2; round += 1) {
+      captured = undefined
+      const labels = []
+      const cleanups = []
+      const calls = { read: 0, mount: 0, mountPackages: [] }
+      const ctx = {
+        logger: { warn: () => {} },
+        locale: { bind: () => () => '', register: () => () => {}, getSnapshot: () => ({ active: 'zh-CN' }) },
+        configForms: { get: () => scope, whileServed: () => () => {} },
+        slots: { inject: () => () => {}, register: () => () => {} },
+        on: () => () => {},
+        effect: (fn, label) => { labels.push(label); const cleanup = fn(); cleanups.push(cleanup); return cleanup },
+        get(name) {
+          if (name === 'remote.rolegroupUsage') return { read: async () => { calls.read += 1; return { ok: true, value: { version: 1, providers: [] } } } }
+          if (name === 'accountUi') return { clientMetadata: (locale) => ({ version: '0.3.0-rc.4', locale, timezoneOffsetSeconds: 28800 }) }
+          return undefined
+        },
+        remote: {
+          $mount: async (contribution) => {
+            calls.mount += 1
+            calls.mountPackages.push(contribution?.package)
+            return () => {}
+          },
+          $on: () => () => {},
+          models: { catalog: async () => ({ ok: true, value: { groups: [], failures: [] } }) },
+        },
+      }
+      indexModule.apply(ctx)
+      await flushMicrotasks()
+      assert.equal(labels.length, 7)
+      assert.ok(labels.includes('dsh-rolegroup: usage remote'))
+      assert.ok(captured, `round ${round + 1}: 必须创建 controller`)
+      controllers.push(captured)
+      assert.equal(typeof captured.usageReader, 'function', `round ${round + 1}: reader 已注入`)
+      assert.equal(calls.mountPackages.filter((pkg) => pkg === 'dsh-rolegroup-usage').length, 1,
+        '每轮只 mount 一次 usage contribution（stats 使用自己的 package）')
+      assert.equal(calls.mountPackages.filter((pkg) => pkg === 'dsh-rolegroup').length, 1,
+        'stats contribution 仍独立 mount')
+      assert.equal(calls.mount, 2)
+      assert.equal(calls.read, 0, 'mount 零 read')
+      if (round === 0) {
+        captured.setUsageEnabled(true)
+        assert.equal(captured.usageEnabled, true)
+      }
+      for (const cleanup of cleanups.reverse()) await cleanup?.()
+      assert.equal(captured.usageReader, undefined, `round ${round + 1}: cleanup 必须清理 reader 引用`)
+    }
+    assert.notEqual(controllers[0], controllers[1], '插件重载后必须是 new controller')
+    assert.equal(controllers[0].usageEnabled, true, '旧 controller 的 enabled 保留在旧实例')
+    assert.equal(controllers[1].usageEnabled, true, '新 controller 必须读取用户已保存的启用偏好')
+    assert.equal(controllers[1].usageActive, false)
+    assert.equal(scope.getSnapshot().value.usageEnabled, true, 'settings 中只保存布尔偏好，不保存数据')
+    const beforeDisable = new RolegroupCardController(scope, IDLE_CTX())
+    beforeDisable.setUsageEnabled(false)
+    await flushMicrotasks()
+    assert.equal(scope.getSnapshot().value.usageEnabled, false, '主动关闭必须写回持久偏好')
+    beforeDisable.dispose()
+    const afterDisable = new RolegroupCardController(scope, IDLE_CTX())
+    assert.equal(afterDisable.usageEnabled, false, '主动关闭后的新 controller 必须保持关闭')
+    afterDisable.dispose()
+  } finally {
+    RolegroupCardController.prototype.setUsageChannel = originalSetUsageChannel
+    globalThis.__dshRgStubImport = previousStub
+  }
+})
+
+await contractCase('client-index: settings.notice 导航桥真实注册；OpenCode→models、DeepSeek→account；cleanup 降级', async () => {
+  const indexModule = await import('../src/client/index.js')
+  const scope = makeFakeScope({ value: { enabled: false, roles: [] }, base: { enabled: false, roles: [] }, user: undefined })
+  const controller = new RolegroupCardController(scope, IDLE_CTX())
+  let registration
+  let injectedName
+  let disposeCount = 0
+  const ctx = {
+    slots: {
+      inject: async (name, factory) => {
+        injectedName = name
+        registration = await factory()
+        return () => { disposeCount += 1 }
+      },
+      register: (options, component) => ({ options, component }),
+    },
+  }
+  try {
+    const cleanup = indexModule.installUsageSettingsNavigation(ctx, controller, async () => ({
+      UsageSettingsNavigationBridge: () => null,
+    }))
+    await flushMicrotasks()
+    assert.equal(injectedName, 'settings.notice')
+    assert.equal(registration.options.name, 'settings.notice')
+    assert.equal(registration.options.id, 'rolegroup-usage-navigation')
+    assert.equal(typeof registration.component, 'function')
+    assert.equal(registration.options.inject().controller, controller)
+
+    const opened = []
+    controller.setModelSettingsNavigator((sectionId) => opened.push(sectionId))
+    const face = controller.inject()
+    assert.equal(controller.projection().usage.modelSettingsAvailable, true)
+    face.onOpenModelSettings('opencode-go')
+    face.onOpenModelSettings('deepseek-account')
+    face.onOpenModelSettings('unknown-provider')
+    assert.deepEqual(opened, ['models', 'account'], '只映射已核实的宿主 section id')
+    cleanup()
+    assert.equal(disposeCount, 1)
+    assert.equal(controller.projection().usage.modelSettingsAvailable, false)
+    face.onOpenModelSettings('opencode-go')
+    assert.deepEqual(opened, ['models', 'account'], 'cleanup 后不得再导航')
+  } finally {
+    controller.dispose()
+  }
+})
+
+await contractCase('controller: usage 偏好写失败时回退本地切换，不伪称已保存', async () => {
+  const scope = makeFakeScope({ value: { enabled: false, roles: [] }, base: { enabled: false, roles: [] }, user: undefined })
+  scope.setMutateImplementation(() => { throw new Error('offline write failure') })
+  const controller = new RolegroupCardController(scope, IDLE_CTX())
+  try {
+    controller.setUsageEnabled(true)
+    await flushMicrotasks()
+    assert.equal(controller.usageEnabled, false)
+    assert.equal(controller.projection().usage.enabled, false)
+    assert.equal(scope.getSnapshot().value.usageEnabled, undefined)
+    assert.equal(scope.calls.mutate.length, 1, '实际尝试过且仅尝试过一次偏好写入')
+  } finally {
+    controller.dispose()
+  }
+})
+
+// --- refresh-model-catalog-and-add-balances / 5.3-5.4：usage 第三 tab、纯展示视图、窄栏与词典 ---
+function withUsageCardFlags(entry, flags = {}) {
+  return {
+    ...cloneFixture(entry),
+    roleRelated: true,
+    configured: true,
+    collapsible: false,
+    stale: false,
+    possiblyExpired: false,
+    ...flags,
+  }
+}
+
+function makeUsageRenderProjection(usageOverrides = {}) {
+  const projection = makeRenderProjection()
+  projection.usage = {
+    enabled: true,
+    active: true,
+    status: 'ready',
+    error: null,
+    channelAvailable: true,
+    providers: [
+      withUsageCardFlags(RG_USAGE_WINDOW_ENTRY),
+      withUsageCardFlags(RG_USAGE_WALLET_ENTRY),
+    ],
+    ...usageOverrides,
+  }
+  return projection
+}
+
+function renderUsageTab(projection, dict = renderZh, options = {}) {
+  let rendered = renderRoleCard(projection, dict, options)
+  const tab = rendered.nodes.find((node) => node.props?.id === 'dsh-rg-tab-usage')
+  assert.ok(tab, '必须存在 usage 第三 tab')
+  tab.props.onClick()
+  rendered = renderRoleCard(projection, dict, options)
+  return rendered
+}
+
+function ancestorOf(rendered, node) {
+  const chain = []
+  let parent = rendered.parents.get(node)
+  while (parent) {
+    chain.push(parent)
+    parent = rendered.parents.get(parent)
+  }
+  return chain
+}
+
+const flushTimerZero = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+await contractCase('client-card 5.3a：三 tab 同一数组、点击/方向键/Home/End 循环与焦点、aria/panel、详情与挂载复位', async () => {
+  const projection = statsProjectionForRender()
+  projection.usage = makeUsageRenderProjection().usage
+  const previousDocument = globalThis.document
+  const focusCalls = []
+  const elements = new Map()
+  globalThis.document = {
+    getElementById(id) {
+      if (!elements.has(id)) elements.set(id, { id, focus() { focusCalls.push(id) } })
+      return elements.get(id)
+    },
+    // 本用例只锁 tab 焦点；详情打开/返回涉及的卡片查询不在这里断言。
+    querySelector() { return null },
+  }
+  try {
+    let rendered = renderRoleCard(projection)
+    let tabs = rendered.nodes.filter((node) => node.props?.role === 'tab')
+    assert.equal(tabs.length, 3, 'tab 固定为三项：config/stats/usage')
+    assert.deepEqual(tabs.map((node) => node.props.id), [
+      'dsh-rg-tab-config', 'dsh-rg-tab-stats', 'dsh-rg-tab-usage',
+    ])
+    assert.deepEqual(tabs.map((node) => renderedTextOf(node)), [
+      renderZh.statsConfigTab, renderZh.statsUsageTab, renderZh.usageBalanceTab,
+    ])
+    assert.equal(rendered.nodes.find((node) => node.props?.role === 'tablist').props['aria-label'],
+      renderZh.statsTablistAria)
+    const assertTabState = (selectedId) => {
+      const current = rendered.nodes.filter((node) => node.props?.role === 'tab')
+      for (const tab of current) {
+        const selected = tab.props.id === `dsh-rg-tab-${selectedId}`
+        assert.equal(tab.props['aria-selected'], selected ? 'true' : 'false')
+        assert.equal(tab.props.tabIndex, selected ? 0 : -1)
+        assert.equal(tab.props['aria-controls'], `dsh-rg-panel-${tab.props.id.slice('dsh-rg-tab-'.length)}`)
+      }
+      const panel = rendered.nodes.find((node) => node.props?.role === 'tabpanel')
+      assert.equal(panel.props.id, `dsh-rg-panel-${selectedId}`)
+      assert.equal(panel.props['aria-labelledby'], `dsh-rg-tab-${selectedId}`)
+    }
+    assertTabState('config')
+
+    let usageTab = tabs.find((node) => node.props.id === 'dsh-rg-tab-usage')
+    rendered.calls.length = 0
+    focusCalls.length = 0
+    usageTab.props.onClick()
+    await flushTimerZero()
+    assert.deepEqual(rendered.calls, [['setStatsActive', false], ['setUsageActive', true]],
+      '切到 usage 同时设 stats=false、usage=true')
+    assert.deepEqual(focusCalls, ['dsh-rg-tab-usage'], '点击 tab 必须移动实际焦点')
+    rendered = renderRoleCard(projection)
+    assertTabState('usage')
+    assert.ok(rendered.nodes.some((node) => node.props?.['data-usage-panel']),
+      'usage panel 必须是独立纯展示视图')
+    assert.ok(rendered.nodes.some((node) => node.props?.['data-usage-toggle']))
+
+    const pressKey = async (key, expectedNext) => {
+      const current = rendered.nodes.find((node) => node.props?.role === 'tab' && node.props['aria-selected'] === 'true')
+      const before = rendered
+      before.calls.length = 0
+      focusCalls.length = 0
+      let prevented = false
+      current.props.onKeyDown({ key, preventDefault() { prevented = true } })
+      await flushTimerZero()
+      assert.equal(prevented, true, `${key} 必须 preventDefault`)
+      const expectedId = `dsh-rg-tab-${expectedNext}`
+      assert.deepEqual(before.calls, [
+        ['setStatsActive', expectedNext === 'stats'],
+        ['setUsageActive', expectedNext === 'usage'],
+      ], `${key} 必须同步两个 active 位`)
+      assert.deepEqual(focusCalls, [expectedId], `${key} 必须把实际焦点移到目标 tab`)
+      rendered = renderRoleCard(projection)
+      assertTabState(expectedNext)
+    }
+    await pressKey('ArrowRight', 'config') // usage → config 循环
+    await pressKey('ArrowLeft', 'usage') // config → usage 循环
+    await pressKey('ArrowLeft', 'stats') // usage → stats
+    await pressKey('ArrowRight', 'usage') // stats → usage
+    await pressKey('ArrowRight', 'config') // usage → config
+    await pressKey('ArrowRight', 'stats')
+    await pressKey('Home', 'config')
+    await pressKey('End', 'usage')
+    await pressKey('Home', 'config')
+
+    // 未知键不处理
+    const configTab = rendered.nodes.find((node) => node.props?.id === 'dsh-rg-tab-config')
+    let prevented = false
+    rendered.calls.length = 0
+    configTab.props.onKeyDown({ key: 'Enter', preventDefault() { prevented = true } })
+    assert.equal(prevented, false)
+    assert.deepEqual(rendered.calls, [])
+
+    // 详情无 tab；openRole/backToList 复位两个 active
+    rendered.calls.length = 0
+    rendered.nodes.find((node) => node.props?.['data-role-card'] === 'analyst').props.onClick()
+    assert.deepEqual(rendered.calls.slice(0, 3), [
+      ['selectRole', 'analyst'], ['setStatsActive', false], ['setUsageActive', false],
+    ], 'open detail 必须同时复位 stats/usage active')
+    rendered = renderRoleCard(projection)
+    assert.equal(rendered.nodes.some((node) => node.props?.role === 'tablist'), false, '详情无 tab')
+    rendered.calls.length = 0
+    rendered.nodes.find((node) => node.props?.['data-back-to-list']).props.onClick()
+    // openRole/backToList 都会延迟聚焦；必须在恢复真实 document 前让两个回调结算。
+    await flushTimerZero()
+    assert.ok(rendered.calls.some((call) => call[0] === 'setStatsActive' && call[1] === false))
+    assert.ok(rendered.calls.some((call) => call[0] === 'setUsageActive' && call[1] === false))
+    rendered = renderRoleCard(projection)
+    assertTabState('config')
+
+    // mount/unmount 复位 stats/usage active
+    const scope = makeFakeScope({ value: SECTION_ALL(), base: SECTION_ALL(), user: undefined })
+    const controller = new RolegroupCardController(scope, IDLE_CTX())
+    const lifecycle = []
+    const originalStats = controller.setStatsActive.bind(controller)
+    const originalUsage = controller.setUsageActive.bind(controller)
+    controller.setStatsActive = (active) => { lifecycle.push(['stats', active]); return originalStats(active) }
+    controller.setUsageActive = (active) => { lifecycle.push(['usage', active]); return originalUsage(active) }
+    try {
+      renderWiredCard(controller)
+      flushRenderEffects(controller)
+      assert.deepEqual(lifecycle, [['stats', false], ['usage', false]], 'mount 复位两个 active')
+      unmountRenderHooks(controller)
+      assert.deepEqual(lifecycle.slice(-2), [['stats', false], ['usage', false]], 'unmount 复位两个 active')
+    } finally {
+      controller.dispose()
+    }
+  } finally {
+    if (previousDocument === undefined) delete globalThis.document
+    else globalThis.document = previousDocument
+  }
+})
+
+await contractCase('client-card 5.3b：窗口严格 rolling→weekly→monthly 纵向，额度/剩余/重置/限流、钱包字符串、未知不写 0/100', async () => {
+  const reversed = cloneFixture(RG_OPENCODE_WINDOWS).reverse()
+  const projection = makeUsageRenderProjection({
+    providers: [
+      withUsageCardFlags(RG_USAGE_WINDOW_ENTRY, { windows: reversed }),
+      withUsageCardFlags(RG_USAGE_WALLET_ENTRY, { stale: true, possiblyExpired: true }),
+      { provider: 'qwen-token-plan-cn', kind: 'wallets', queriedAt: RG_USAGE_QUERIED_AT, wallets: RG_DEEPSEEK_WALLETS },
+      { provider: 'deepseek-official', kind: 'error', queriedAt: RG_USAGE_QUERIED_AT, error: { code: 'unavailable', message: 'x' } },
+    ],
+  })
+  const rendered = renderUsageTab(projection)
+  const cards = rendered.nodes.filter((node) => node.props?.['data-usage-provider'])
+  assert.deepEqual(cards.map((node) => node.props['data-usage-provider']), ['opencode-go', 'deepseek-account'],
+    '只渲染两类 provider 卡')
+  const allText = renderedTextOf({ props: { children: rendered.nodes } })
+  for (const absent of ['qwen-token-plan-cn', 'deepseek-official']) {
+    assert.equal(allText.includes(absent), false, `${absent} 不得出现卡片/占位`)
+  }
+  const windows = rendered.nodes.filter((node) => node.props?.['data-usage-window'])
+  assert.deepEqual(windows.map((node) => node.props['data-usage-window']), ['rolling', 'weekly', 'monthly'],
+    '窗口必须严格按 rolling→weekly→monthly 纵向排列')
+  const rollingText = renderedTextOf(windows[0])
+  assert.ok(rollingText.includes('30%') && rollingText.includes('70%'))
+  assert.ok(rollingText.includes('2026年11月21日 23:00:00'), '重置时间以 yyyy年MM月dd日 HH:mm:ss + UTC+8 显示')
+  assert.ok(rollingText.includes(renderZh.usageWindowOk))
+  assert.equal(rollingText.includes(renderZh.usageWindowRateLimited), false)
+  const weeklyText = renderedTextOf(windows[1])
+  assert.ok(weeklyText.includes('100%') && weeklyText.includes('0%'))
+  assert.ok(weeklyText.includes('2026年11月23日 08:00:00'))
+  assert.ok(weeklyText.includes(renderZh.usageWindowRateLimited), '窗口限流必须在对应窗口内可见')
+  assert.equal(weeklyText.includes(renderZh.usageQueryRateLimited), false)
+  const monthlyText = renderedTextOf(windows[2])
+  assert.ok(monthlyText.includes('50%') && monthlyText.includes('2026年12月01日 08:00:00'))
+  const resetNodes = rendered.nodes.filter((node) => node.props?.['data-usage-resets'])
+  assert.deepEqual(resetNodes.map((node) => node.props.title), [
+    '2026-11-21T15:00:00.000Z', '2026-11-23T00:00:00.000Z', '2026-12-01T00:00:00.000Z',
+  ], '悬浮提示保留原始 ISO，展示格式化不改数据')
+  for (const node of resetNodes) assert.equal(node.props['data-time-zone'], 'Asia/Shanghai')
+
+  const deepseekCard = cards.find((node) => node.props['data-usage-provider'] === 'deepseek-account')
+  const deepseekText = renderedTextOf(deepseekCard)
+  assert.ok(deepseekText.includes(renderZh.usageAccountWalletNotToken), '必须明确账号钱包而非 Token 额度')
+  assert.ok(deepseekText.includes(renderZh.usagePossiblyExpired), '旧值与可能过期必须同屏')
+  const walletRows = rendered.nodes.filter((node) => node.props?.['data-wallet-kind'])
+  assert.deepEqual(walletRows.map((node) => node.props['data-wallet-kind']), ['recharge', 'recharge', 'bonus', 'bonus'])
+  assert.deepEqual(walletRows.map((node) => node.props['data-wallet-currency']), ['CNY', 'USD', 'CNY', 'USD'])
+  const balanceNodes = rendered.nodes.filter((node) => node.props?.['data-usage-balance'])
+  assert.deepEqual(balanceNodes.map((node) => renderedTextOf(node)), [
+    '500.00', '12345678901234567890.12', '12.34', '0.00',
+  ], '页面按两位小数显示，不转浮点、不合计')
+  assert.deepEqual(balanceNodes.map((node) => node.props.title), [
+    '500.0000', '12345678901234567890.12345678901234567890', '12.3400', '0E-16',
+  ], 'title 必须保留原始金额字符串，展示舍入不改 Host/Remote 数据')
+  for (const row of walletRows) {
+    assert.ok(renderedTextOf(row).includes('recharge') || renderedTextOf(row).includes('bonus'))
+  }
+
+  const unknownProjection = makeUsageRenderProjection({
+    providers: [
+      withUsageCardFlags(RG_USAGE_WINDOW_ENTRY, {
+        windows: [
+          { window: 'weekly', status: 'ok', percent: undefined, resetsAt: 'not-a-date' },
+          { window: 'rolling', status: 'ok', percent: null, resetsAt: null },
+        ],
+      }),
+      withUsageCardFlags(RG_USAGE_WALLET_ENTRY, {
+        wallets: [
+          { wallet: 'recharge', currency: 'CNY', balance: null },
+          { wallet: 'bonus', currency: '', balance: undefined },
+        ],
+      }),
+    ],
+  })
+  const unknownRendered = renderUsageTab(unknownProjection)
+  const unknownWindows = unknownRendered.nodes.filter((node) => node.props?.['data-usage-window'])
+  assert.deepEqual(unknownWindows.map((node) => node.props['data-usage-window']), ['rolling', 'weekly', 'monthly'])
+  for (const marker of ['data-usage-used', 'data-usage-remaining', 'data-usage-resets']) {
+    const values = unknownRendered.nodes.filter((node) => node.props?.[marker])
+    assert.equal(values.length, 3)
+    assert.deepEqual(values.map((node) => renderedTextOf(node)), [
+      renderZh.usageUnknown, renderZh.usageUnknown, renderZh.usageUnknown,
+    ], `${marker}: 缺失/畸形必须为未知，不得写 0/100`)
+  }
+  const unknownText = renderedTextOf({ props: { children: unknownRendered.nodes } })
+  assert.equal(/(?:^|\D)0%|\D100%/.test(unknownText), false, '未知不得被伪造成 0% 或 100%')
+  const unknownBalances = unknownRendered.nodes.filter((node) => node.props?.['data-usage-balance'])
+  assert.deepEqual(unknownBalances.map((node) => renderedTextOf(node)), [renderZh.usageUnknown, renderZh.usageUnknown])
+  const unknownResets = unknownRendered.nodes.filter((node) => node.props?.['data-usage-resets'])
+  assert.equal(unknownResets.length, 3)
+  for (const node of unknownResets) assert.equal(node.props.title, undefined, '未知时间不得伪造原始 ISO')
+})
+
+await contractCase('client-card: 钱包展示两位小数使用 BigInt 字符串舍入，高精度/指数/符号/无效值不伪造', async () => {
+  const rawValues = [
+    '126.1926255200000000', '12.345', '12.344', '1.999', '-1.999', '0E-16',
+    '12345678901234567890.12345678901234567890', '1E2', 'not-a-number', null,
+  ]
+  const projection = makeUsageRenderProjection({
+    providers: [withUsageCardFlags(RG_USAGE_WALLET_ENTRY, {
+      wallets: rawValues.map((balance) => ({ wallet: 'recharge', currency: 'CNY', balance })),
+    })],
+  })
+  const rendered = renderUsageTab(projection)
+  const balances = rendered.nodes.filter((node) => node.props?.['data-usage-balance'])
+  assert.deepEqual(balances.map((node) => renderedTextOf(node)), [
+    '126.19', '12.35', '12.34', '2.00', '-2.00', '0.00',
+    '12345678901234567890.12', '100.00', renderZh.usageUnknown, renderZh.usageUnknown,
+  ])
+  assert.equal(balances[0].props.title, '126.1926255200000000', '完整原始值保留在悬浮提示')
+  assert.equal(balances[8].props.title, 'not-a-number')
+  assert.equal(balances[9].props.title, undefined, '缺失金额不得伪造原值或 0.00')
+})
+
+await contractCase('client-card 5.3c：401/403 区分；整请求 429 与窗口限流位置/文案不混用；开关与刷新门槛', async () => {
+  const errorProjection = (code) => makeUsageRenderProjection({
+    providers: [
+      withUsageCardFlags(RG_USAGE_WINDOW_ENTRY, {
+        kind: 'error', queriedAt: RG_USAGE_QUERIED_AT,
+        error: { code, message: RG_USAGE_SECRET_SENTINEL }, windows: undefined,
+      }),
+      withUsageCardFlags(RG_USAGE_WALLET_ENTRY),
+    ],
+  })
+  let rendered = renderUsageTab(errorProjection('invalid-key'))
+  let errorNode = rendered.nodes.find((node) => node.props?.['data-usage-error'] === 'invalid-key')
+  assert.ok(errorNode)
+  assert.ok(renderedTextOf(errorNode).includes(renderZh.usageInvalidKey))
+  assert.equal(renderedTextOf(errorNode).includes(renderZh.usageNoEntitlement), false)
+  // 只检查实际可见文本与宿主属性。函数组件的 usage 输入 props 合法地携带原始 Remote entry；
+  // 把这些中间 props 也序列化会把“输入含 error.message”误报成“DOM 泄露”。
+  const visibleErrorText = renderedTextOf({ props: { children: rendered.nodes } })
+  assert.equal(visibleErrorText.includes(RG_USAGE_SECRET_SENTINEL), false,
+    '视图按固定 code 映射文案，不渲染原始 error.message')
+  for (const node of rendered.nodes) {
+    const { children: _children, ...hostAttributes } = node.props ?? {}
+    assert.equal(JSON.stringify(hostAttributes).includes(RG_USAGE_SECRET_SENTINEL), false,
+      `${String(node.type)} 的宿主属性不得包含原始 error.message`)
+  }
+
+  rendered = renderUsageTab(errorProjection('no-entitlement'))
+  errorNode = rendered.nodes.find((node) => node.props?.['data-usage-error'] === 'no-entitlement')
+  assert.ok(errorNode)
+  assert.ok(renderedTextOf(errorNode).includes(renderZh.usageNoEntitlement))
+  assert.equal(renderedTextOf(errorNode).includes(renderZh.usageInvalidKey), false)
+  assert.notEqual(renderZh.usageInvalidKey, renderZh.usageNoEntitlement)
+
+  assert.notEqual(renderZh.usageQueryRateLimited, renderZh.usageWindowRateLimited)
+  rendered = renderUsageTab(errorProjection('query-rate-limited'))
+  const queryError = rendered.nodes.find((node) => node.props?.['data-usage-error'] === 'query-rate-limited')
+  assert.ok(queryError, '整请求 429 必须在 provider 错误区')
+  assert.ok(renderedTextOf(queryError).includes(renderZh.usageQueryRateLimited))
+  assert.equal(renderedTextOf({ props: { children: rendered.nodes } }).includes(renderZh.usageWindowRateLimited), false,
+    '整请求 429 不得使用窗口限流文案')
+
+  rendered = renderUsageTab(makeUsageRenderProjection())
+  const windowNodes = rendered.nodes.filter((node) => node.props?.['data-usage-window'])
+  assert.ok(renderedTextOf(windowNodes[1]).includes(renderZh.usageWindowRateLimited))
+  assert.equal(renderedTextOf({ props: { children: rendered.nodes } }).includes(renderZh.usageQueryRateLimited), false,
+    '窗口限流不得使用整请求 429 文案')
+  assert.equal(rendered.nodes.some((node) => node.props?.['data-usage-error']), false)
+
+  // 开关与刷新
+  const enabledProjection = makeUsageRenderProjection()
+  rendered = renderUsageTab(enabledProjection)
+  const toggle = rendered.nodes.find((node) => node.props?.['data-usage-toggle'])
+  assert.equal(toggle.type, 'input')
+  assert.equal(toggle.props.type, 'checkbox')
+  assert.equal(toggle.props.role, 'switch')
+  assert.equal(toggle.props.checked, true)
+  assert.equal(toggle.props['aria-checked'], 'true')
+  let refresh = rendered.nodes.find((node) => node.props?.['data-usage-refresh'])
+  assert.equal(refresh.props.disabled, false)
+  refresh.props.onClick()
+  assert.ok(rendered.calls.some((call) => call[0] === 'refreshUsage'))
+  toggle.props.onChange({ target: { checked: false } })
+  assert.ok(rendered.calls.some((call) => call[0] === 'setUsageEnabled' && call[1] === false))
+
+  const closedProjection = makeUsageRenderProjection({ enabled: false, active: true, status: 'idle', providers: [] })
+  rendered = renderUsageTab(closedProjection)
+  const closedToggle = rendered.nodes.find((node) => node.props?.['data-usage-toggle'])
+  assert.equal(closedToggle.props.checked, false)
+  refresh = rendered.nodes.find((node) => node.props?.['data-usage-refresh'])
+  assert.equal(refresh.props.disabled, true, '关闭总开关时手动刷新禁用')
+  assert.equal(rendered.nodes.some((node) => node.props?.['data-usage-provider']), false)
+  const closedText = renderedTextOf({ props: { children: rendered.nodes } })
+  assert.equal(closedText.includes('500.0000') || closedText.includes('30%'), false, '关闭时不显示任何数值')
+  closedToggle.props.onChange({ target: { checked: true } })
+  assert.ok(rendered.calls.some((call) => call[0] === 'setUsageEnabled' && call[1] === true))
+
+  const inactiveProjection = makeUsageRenderProjection({ enabled: true, active: false, providers: [] })
+  rendered = renderUsageTab(inactiveProjection)
+  assert.equal(rendered.nodes.find((node) => node.props?.['data-usage-refresh']).props.disabled, true,
+    'tab 未激活时手动刷新也禁用')
+
+  const legacy = makeRenderProjection()
+  let legacyRendered
+  assert.doesNotThrow(() => { legacyRendered = renderUsageTab(legacy) })
+  assert.ok(legacyRendered.nodes.some((node) => node.props?.['data-usage-panel']), '旧 fixture 缺 usage 字段不崩')
+  assert.equal(legacyRendered.nodes.some((node) => node.props?.['data-usage-provider']), false)
+})
+
+await contractCase('client-card: 已有旧值时 401/403/429 与旧窗口同屏，下一次成功清除错误', async () => {
+  const controller = new RolegroupCardController(makeScopeWithUsageRoles(), IDLE_CTX())
+  const reader = makeDeferredUsageReader()
+  try {
+    await enableUsageForTest(controller, reader)
+    reader.pending[0].resolve(makeUsageOkResponse(cloneFixture(RG_USAGE_SUCCESS_PAYLOAD)))
+    await flushMicrotasks()
+    for (const [index, code, copy] of [
+      [1, 'invalid-key', renderZh.usageInvalidKey],
+      [2, 'no-entitlement', renderZh.usageNoEntitlement],
+      [3, 'query-rate-limited', renderZh.usageQueryRateLimited],
+    ]) {
+      const reading = controller.refreshUsage()
+      reader.pending[index].resolve(makeUsageOkResponse([
+        {
+          provider: 'opencode-go', kind: 'error', queriedAt: RG_USAGE_QUERIED_AT,
+          error: { code, message: `unsafe ${RG_USAGE_SECRET_SENTINEL}` },
+        },
+        cloneFixture(RG_USAGE_WALLET_ENTRY),
+      ]))
+      await reading
+      const provider = controller.projection().usage.providers.find((item) => item.provider === 'opencode-go')
+      assert.equal(provider.kind, 'usage-windows', `${code}: 旧窗口仍保留`)
+      assert.equal(provider.error.code, code, `${code}: 本轮错误必须独立投影`)
+      assert.equal(provider.possiblyExpired, true)
+      const rendered = renderUsageTab(controller.projection())
+      const card = rendered.nodes.find((node) => node.props?.['data-usage-provider'] === 'opencode-go')
+      const alert = rendered.nodes.find((node) => node.props?.role === 'alert'
+        && node.props?.['data-usage-error'] === code)
+      assert.ok(alert, `${code}: 旧卡片上方必须显示本轮错误`)
+      assert.ok(renderedTextOf(card).includes(copy))
+      assert.ok(renderedTextOf(card).includes('30%'), `${code}: 旧百分比不得消失`)
+      assert.equal(renderedTextOf(card).includes(RG_USAGE_SECRET_SENTINEL), false)
+    }
+    const recovered = controller.refreshUsage()
+    reader.pending[4].resolve(makeUsageOkResponse(cloneFixture(RG_USAGE_SUCCESS_PAYLOAD)))
+    await recovered
+    const provider = controller.projection().usage.providers.find((item) => item.provider === 'opencode-go')
+    assert.equal(provider.error, undefined, '后续成功必须清除本轮错误')
+    assert.equal(provider.possiblyExpired, false)
+    const rendered = renderUsageTab(controller.projection())
+    assert.equal(rendered.nodes.some((node) => node.props?.['data-usage-provider'] === 'opencode-go'), true)
+    assert.equal(rendered.nodes.filter((node) => node.props?.role === 'alert').length, 0)
+  } finally {
+    controller.dispose()
+  }
+})
+
+await contractCase('client-card 5.3d：未配置入口与可接入折叠区；角色相关/已配置不可折叠；无导航面显示手动说明', async () => {
+  const opencode = withUsageCardFlags(RG_USAGE_WINDOW_ENTRY, {
+    kind: 'unconfigured', reason: 'missing-credentials', unknown: undefined,
+    windows: undefined, configured: false, roleRelated: true, collapsible: false,
+  })
+  const deepseek = withUsageCardFlags(RG_USAGE_WALLET_ENTRY, {
+    kind: 'unconfigured', reason: 'missing-profile', wallets: undefined,
+    configured: false, roleRelated: false, collapsible: true,
+  })
+  const projection = makeUsageRenderProjection({ providers: [opencode, deepseek] })
+
+  let rendered = renderUsageTab(projection, renderZh, { onOpenModelSettings: () => {} })
+  const details = rendered.nodes.find((node) => node.props?.['data-usage-collapsible'])
+  assert.ok(details && details.type === 'details')
+  assert.equal(details.props.open ?? false, false, '可接入区默认折叠')
+  const summary = rendered.nodes.find((node) => node.type === 'summary'
+    && (rendered.parents.get(node) === details || ancestorOf(rendered, node).includes(details)))
+  const summaryText = renderedTextOf(summary)
+  assert.ok(summaryText.includes(renderZh.usageConnectableTitle))
+  assert.ok(summaryText.includes('deepseek-account'))
+  assert.ok(summaryText.includes(renderZh.usageUnconfigured), '折叠摘要仍必须显示未配置')
+  const opencodeCard = rendered.nodes.find((node) => node.props?.['data-usage-provider'] === 'opencode-go')
+  const deepseekCard = rendered.nodes.find((node) => node.props?.['data-usage-provider'] === 'deepseek-account')
+  assert.ok(opencodeCard && renderedTextOf(opencodeCard).includes(renderZh.usageUnconfigured))
+  assert.equal(ancestorOf(rendered, opencodeCard).includes(details), false, '角色相关未配置必须在主列表')
+  assert.equal(ancestorOf(rendered, deepseekCard).includes(details), true, '无关且未配置放在折叠区')
+  assert.ok(renderedTextOf(opencodeCard).includes(renderZh.usageMissingCredentialsHint))
+  assert.ok(renderedTextOf(deepseekCard).includes(renderZh.usageMissingProfileHint))
+  const settingsButtons = rendered.nodes.filter((node) => node.props?.['data-usage-open-settings'])
+  assert.deepEqual(settingsButtons.map((node) => node.props['data-usage-open-settings']), ['opencode-go', 'deepseek-account'])
+  settingsButtons[1].props.onClick()
+  assert.ok(rendered.calls.some((call) => call[0] === 'onOpenModelSettings' && call[1] === 'deepseek-account'),
+    '展开区内的配置入口可到达对应 provider')
+  assert.equal(rendered.nodes.some((node) => node.props?.['data-usage-manual-settings']), false)
+
+  rendered = renderUsageTab(projection)
+  assert.equal(rendered.nodes.some((node) => node.props?.['data-usage-open-settings']), false,
+    '无导航面时不得伪造按钮')
+  const manual = rendered.nodes.filter((node) => node.props?.['data-usage-manual-settings'])
+  assert.deepEqual(manual.map((node) => node.props['data-usage-manual-settings']), ['opencode-go', 'deepseek-account'])
+  assert.ok(renderedTextOf(manual[0]).includes('opencode-go'))
+  assert.ok(renderedTextOf(manual[1]).includes('deepseek-account'))
+  assert.ok(renderedTextOf(manual[0]).includes(renderZh.usageManualModelSettings))
+  assert.ok(renderedTextOf(rendered.nodes.find((node) => node.props?.['data-usage-collapsible'])).includes(renderZh.usageUnconfigured))
+
+  const notCollapsible = makeUsageRenderProjection({
+    providers: [
+      withUsageCardFlags(opencode, { collapsible: false, configured: false, roleRelated: true }),
+      withUsageCardFlags(RG_USAGE_WALLET_ENTRY, { configured: true, roleRelated: false, collapsible: false }),
+    ],
+  })
+  rendered = renderUsageTab(notCollapsible)
+  assert.equal(rendered.nodes.some((node) => node.props?.['data-usage-collapsible']), false,
+    '已配置或被角色使用（含 fallback）的 provider 不得被折叠隐藏')
+  assert.equal(rendered.nodes.filter((node) => node.props?.['data-usage-provider']).length, 2)
+
+  // 两个“无角色使用且未配置”的 provider 各有独立 details；展开一项不得展开另一项。
+  const twoCollapsible = makeUsageRenderProjection({
+    providers: [
+      withUsageCardFlags(opencode, { roleRelated: false, collapsible: true }),
+      withUsageCardFlags(deepseek, { roleRelated: false, collapsible: true }),
+    ],
+  })
+  rendered = renderUsageTab(twoCollapsible)
+  const independentDetails = rendered.nodes.filter((node) => node.props?.['data-usage-collapsible'])
+  assert.deepEqual(independentDetails.map((node) => node.props['data-usage-collapsible']),
+    ['opencode-go', 'deepseek-account'], '每个可接入 provider 必须有独立折叠控制')
+  assert.equal(independentDetails[0].props.open ?? false, false)
+  assert.equal(independentDetails[1].props.open ?? false, false)
+  independentDetails[0].props.open = true
+  assert.equal(independentDetails[0].props.open, true)
+  assert.equal(independentDetails[1].props.open ?? false, false, '展开 opencode 不得展开 deepseek')
+  for (const detailsNode of independentDetails) {
+    assert.ok(renderedTextOf(detailsNode).includes(detailsNode.props['data-usage-collapsible']))
+    assert.ok(renderedTextOf(detailsNode).includes(renderZh.usageUnconfigured))
+  }
+})
+
+await contractCase('client-usage 5.4：720px 局部根节点、三窗口纵向、三列 tab，新样式仅 DSH token 且无内滚动', async () => {
+  const styles = readFileSync(fileURLToPath(new URL('../src/client/styles.js', import.meta.url)), 'utf8')
+  const start = styles.indexOf('// Role usage & balances UI:')
+  assert.notEqual(start, -1)
+  const usageCss = styles.slice(start)
+  assert.ok(usageCss.includes('.dsh-rg-usagePanel{width:100%;max-width:720px;min-width:0;box-sizing:border-box;'),
+    'usage 根节点必须精确 width:100%; max-width:720px; min-width:0; box-sizing:border-box')
+  assert.ok(/\.dsh-rg-usageWindows\{[^}]*grid-template-columns:minmax\(0,1fr\)/.test(usageCss),
+    '三窗口必须是单列纵向布局')
+  assert.ok(/\.dsh-rg-statsTabs\{[^}]*grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/.test(styles),
+    'tabs 必须为三项三列')
+  assert.equal(/#(?:[0-9a-f]{3,8})\b/i.test(usageCss), false, 'usage 新样式不得复制原型 hex')
+  assert.ok(usageCss.includes('var(--dsw-alias-'), '新颜色必须使用 DSH token')
+  assert.equal(/overflow-y\s*:\s*auto/.test(usageCss), false, 'usage 不得新增内部纵向滚动')
+  const cardRuleBody = (styles.match(/\.dsh-rg-card\{([^}]*)\}/)?.[1] ?? '')
+  assert.equal(/(?:^|[;{])\s*(?:max-width|width)\s*:/.test(cardRuleBody), false,
+    '不得修改 .dsh-rg-card 宽度或把 720px 写到宿主壳')
+  assert.equal(/@container[^{]*\{[^}]*\.dsh-rg-usagePanel\{[^}]*max-width:720px/.test(usageCss), false,
+    '720px 是本地内容上限，不依赖/篡改宿主壳宽度')
+  assert.ok(usageCss.includes('.dsh-rg-usageCard'), 'usage 样式具有独立卡片层级')
+  const usageViewSource = readFileSync(fileURLToPath(new URL('../src/client/views/usage-balance.jsx', import.meta.url)), 'utf8')
+  assert.equal(usageViewSource.includes("t('usageIntro')"), false, '额度页不得再渲染功能解释长文案')
+  assert.equal(Object.hasOwn(renderZh, 'usageIntro'), false)
+  assert.equal(Object.hasOwn(renderEn, 'usageIntro'), false)
+  assert.equal(usageCss.includes('.dsh-rg-usageIntro'), false, '删除文案后不得遗留无用样式')
+})
+
+await contractCase('delivery 5.5：客户端产物包含第三 tab/usage mount，且 secret sentinel 不进入 bundle', async () => {
+  const bundle = readFileSync(fileURLToPath(new URL('../lib/client.js', import.meta.url)), 'utf8')
+  assert.equal(bundle.includes(RG_USAGE_SECRET_SENTINEL), false, 'USAGE secret sentinel 不得进入客户端产物')
+  assert.ok(bundle.includes('dsh-rolegroup: usage remote'), '产物必须包含独立 usage Remote effect')
+  assert.ok(bundle.includes('data-usage-panel'), '产物必须包含 usage 纯展示视图')
+  // tab id 由共享数组经模板生成，产物没有字面量 dsh-rg-tab-usage；词典 key 是该第三项的构建证据。
+  assert.ok(bundle.includes('usageBalanceTab'), '产物必须包含第三 tab 的词典项')
+})
+
 // --- v0.3 GUI 面板 T5c：源码卫生——client 源与 lib 产物均不含字面 NUL 字节（plans/v0.3-gui-panel.md §4 T5，v0.3/AC-28c）---
 // 背景：controller.js 的 keyOf 曾写入一个字面 NUL 字节（offset 10998），使 file/grep 把源码当二进制，
 // 让基于 grep 的断言（如 AC-27 零浏览器依赖检查）失去可见性。运行时语义不受影响（JS 字符串可含 NUL），
@@ -9354,3 +14610,11 @@ await okAsync('源码卫生：src/client/*.{js,jsx} 与 lib/*.js 均不含 NUL �
 
 globalThis.fetch = realFetch
 console.log(`\n${passed} passed`)
+if (contractFailures.length > 0) {
+  console.error(`\n${contractFailures.length} contract case(s) not satisfied (red until implementation):`)
+  for (const failure of contractFailures) {
+    const message = String(failure.error?.message ?? failure.error).split('\n')[0]
+    console.error(`  - ${failure.label}：${message}`)
+  }
+  process.exitCode = 1
+}

@@ -162,7 +162,7 @@ graph/team 运行时）。它有值得学的点（**能力矩阵进系统提示*
 - **客户端**经 `ctx.configForms.whileServed([ns], …)` 门控，往 `settings.section` 槽注册设置页一节
   （`label` = 导航名、`order` = 位置）；读写走 `ConfigFormController` 的
   `getSnapshot` / `subscribe` / `mutate`。
-- **两层**：settings 面板（`enabled` + `roles`）> 内置表。没有文件层，也没有只读快照接口——未接管时
+- **两层**：settings 面板（`enabled` + `roles`）> 内置表。独立 `usageEnabled` 仅是额度页偏好，不参与接管、角色合并或重组装判断。没有文件层，也没有只读快照接口——未接管时
   面板直接用客户端打包的 `DEFAULT_ROLES` 渲染，**不再请求宿主**（v0.11 删掉了那条 HTTP 路由）。
 - 面板接管时显示整张生效表（内置补全）；保存写 `enabled=true` + `roles`；「恢复官方推荐」写
   `enabled=true` + `roles=[]`（零覆盖 = 内置表）。

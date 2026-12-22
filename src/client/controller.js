@@ -8,11 +8,36 @@
 // 零浏览器依赖：不触 DOM、不引 UI 框架；文案一律走 locales.js 的 key，本文件不含用户可见文案。
 // @module dsh-rolegroup/client-controller
 
-import { DEFAULT_ROLES, TOOL_NAME_RE } from '../../lib/roles.js'
+import { DEFAULT_ROLES, TOOL_NAME_RE, parseRouteRef } from '../../lib/roles.js'
+import { USAGE_KINDS, USAGE_PROVIDER_IDS } from '../../lib/usage-contract.js'
 import { projectStatsView } from './stats-view.js'
 
 /** 可经 editRole 文本编辑的字段（toolName 走专门的重命名路径）。v0.5：readonly 已移除。 */
 const TEXT_FIELDS = ['provider', 'model', 'reasoningEffort', 'persona', 'summary']
+const USAGE_PROVIDER_ORDER = USAGE_PROVIDER_IDS
+const USAGE_ACCEPTED_KINDS = new Set(USAGE_KINDS.filter((kind) => kind !== 'error'))
+const USAGE_SAFE_MESSAGES = Object.freeze({
+  'channel-unavailable': 'usage channel unavailable',
+  'mount-unavailable': 'usage channel unavailable',
+  'mount-failed': 'usage channel unavailable',
+  'metadata-unavailable': 'usage client metadata unavailable',
+  'read-error': 'usage read failed',
+  'invalid-key': 'usage credential is invalid',
+  'no-entitlement': 'usage is not available for this account',
+  'query-rate-limited': 'usage query is rate-limited',
+  timeout: 'usage query timed out',
+  'invalid-response': 'usage response was invalid',
+  network: 'usage network request failed',
+  unavailable: 'usage data is unavailable',
+})
+
+function usageSafeError(code, fallbackCode = 'read-error') {
+  const safeCode = typeof code === 'string' && code !== '' ? code : fallbackCode
+  const message = Object.hasOwn(USAGE_SAFE_MESSAGES, safeCode)
+    ? USAGE_SAFE_MESSAGES[safeCode]
+    : USAGE_SAFE_MESSAGES[fallbackCode] ?? 'usage read failed'
+  return Object.freeze({ code: safeCode, message })
+}
 
 /** 序列化一行为 settings section 形状：必填恒写，可选字段（reasoningEffort/persona/summary）有值才写。 */
 function normalizeRow(row) {
@@ -31,6 +56,57 @@ function normalizeRow(row) {
   }
   if (row.teamCompatible === true) out.teamCompatible = true
   return out
+}
+
+/** 纯 JSON 数据的深拷贝，避免把调用方/响应对象引用直接收进不可变 last-good。 */
+function clonePlainCatalog(value) {
+  if (Array.isArray(value)) return value.map(clonePlainCatalog)
+  if (value !== null && typeof value === 'object') {
+    const out = {}
+    for (const [key, child] of Object.entries(value)) out[key] = clonePlainCatalog(child)
+    return out
+  }
+  return value
+}
+
+function deepFreezeCatalog(value) {
+  if (value === null || typeof value !== 'object' || Object.isFrozen(value)) return value
+  for (const child of Object.values(value)) deepFreezeCatalog(child)
+  return Object.freeze(value)
+}
+
+function catalogFailureId(failure) {
+  if (typeof failure === 'string') return failure
+  return typeof failure?.id === 'string' ? failure.id : undefined
+}
+
+/**
+ * 规范化一次成功的目录响应为不可变 last-good 快照（design D1/D3/D4）。
+ * - 同代响应的 groups/default/failures/partial 一次性构造并冻结，不留下跨代混合字段；
+ * - partial 是成功：响应 groups 是新确认值，failures 中的 provider 仅沿用 prior 旧 group
+ *   并进入 staleProviders（不改绑、不算确认未注册）；其它已确认缺失的 provider 不再保留。
+ */
+function makeCatalogSnapshot(response, prior) {
+  const value = response?.value ?? {}
+  const confirmedGroups = clonePlainCatalog(Array.isArray(value.groups) ? value.groups : [])
+  const failures = clonePlainCatalog(Array.isArray(value.failures) ? value.failures : [])
+  const seen = new Set(confirmedGroups.map((group) => group?.id))
+  const carried = []
+  for (const failure of failures) {
+    const id = catalogFailureId(failure)
+    if (id === undefined || seen.has(id)) continue
+    const priorGroup = prior?.groups?.find((group) => group.id === id)
+    if (priorGroup === undefined) continue
+    seen.add(id)
+    carried.push(clonePlainCatalog(priorGroup))
+  }
+  return deepFreezeCatalog({
+    groups: [...confirmedGroups, ...carried],
+    default: value.default === undefined ? undefined : clonePlainCatalog(value.default),
+    failures,
+    partial: failures.length > 0,
+    updatedAt: new Date().toISOString(),
+  })
 }
 
 /** 接管态补全：按内置顺序返回整张表（覆盖行优先，缺的用内置默认值补，自定义行追加在后）。 */
@@ -69,6 +145,15 @@ function fillBuiltinRows(panelRows) {
 
 const serializeRows = (rows) => JSON.stringify(rows.map(normalizeRow))
 
+/** 只比较角色配置原文；usageEnabled 等独立偏好不得参与草稿冲突判定。 */
+function scopeRoleContent(snapshot) {
+  const value = snapshot?.value
+  return JSON.stringify({
+    enabled: value?.enabled === true,
+    roles: Array.isArray(value?.roles) ? value.roles : [],
+  })
+}
+
 /**
  * 行级非法字段清单（投影 invalidFields；空 = 合法）。
  * @param {object} row 角色行
@@ -86,7 +171,7 @@ function invalidFieldsOf(row, allowedEfforts) {
 }
 
 /** 手写最小 snapshot store 工厂（组件唯一读取面；每次投影变化通知订阅者）。 */
-function createSnapshotStore(getProjection, onFirstSubscribe) {
+function createSnapshotStore(getProjection, onFirstSubscribe, onLastUnsubscribe) {
   let snapshot = getProjection()
   const listeners = new Set()
   return {
@@ -99,7 +184,10 @@ function createSnapshotStore(getProjection, onFirstSubscribe) {
       const wasEmpty = listeners.size === 0
       listeners.add(cb)
       if (wasEmpty) onFirstSubscribe()
-      return () => listeners.delete(cb)
+      return () => {
+        const removed = listeners.delete(cb)
+        if (removed && listeners.size === 0) onLastUnsubscribe?.()
+      }
     },
     clear() {
       listeners.clear()
@@ -112,7 +200,8 @@ function createSnapshotStore(getProjection, onFirstSubscribe) {
  * 投影形状（组件唯一读取面）：
  *   { available, writable, dirty, saving, failed, conflicted,
  *     rows: [{toolName, provider, model, reasoningEffort, persona, summary, isCustom, invalidFields[]}],
- *     catalog: {status:'idle'|'loading'|'ready'|'error', groups, partial}, basePresent }
+ *     catalog: {status:'fresh'|'stale'|'refreshing'|'error', groups, partial,
+ *               error: null|{kind:'cold'|'warm',code}, staleProviders: string[]}, basePresent }
  */
 export class RolegroupCardController {
   /** @param scope `ctx.configForms.get('dsh-rolegroup')`（面：getSnapshot/subscribe/mutate/unset）  @param ctx 浏览器插件 ctx（remote.models） */
@@ -131,14 +220,23 @@ export class RolegroupCardController {
     this.failureKind = null
     this.succeeded = false
     this.conflicted = false
-    this.catalogGroups = []        // models.catalog 原始 groups
-    this.catalogDefault = undefined // models.catalog.default（部署默认路由，用于一键补齐）
-    this.catalogPartial = false
-    this.catalogFailures = []      // models.catalog.failures（拉取失败的 provider，id=provider id）
-    this.catalogStatus = 'idle'
-    this.lastTakeover = this.scope.getSnapshot().value?.enabled === true
-    this.saveGeneration = 0
+    // 目录状态与角色草稿/scope 完全隔离：只读投影（design D1/D3/D4）。
+    // lastGoodCatalog 是唯一目录快照；刷新/失败/失效都不触碰 drafts、selection、fallbackModels 或 scope.mutate。
+    this.lastGoodCatalog = null
+    this.catalogStatus = 'stale'       // stale | fresh | refreshing | error
+    this.catalogError = null           // null | { kind: 'cold' | 'warm', code }
+    this.catalogInvalidation = 0
+    // 已接受 last-good 快照覆盖到的失效版本；刷新中无新失效时旧数据仍可用，
+    // 只有 invalidation 领先才视为 stale（design D1/D3/D4）。
+    this.catalogGoodInvalidation = 0
     this.catalogGeneration = 0
+    this.catalogVisible = false
+    this.catalogRefreshScheduled = false
+    this.catalogRequestPending = false
+    this.catalogRequestInvalidation = 0
+    this.catalogEventFailures = Object.freeze([])
+    this.lastScopeRoleContent = scopeRoleContent(this.scope.getSnapshot())
+    this.saveGeneration = 0
     this.disposed = false
     // 统计状态独立于 drafts/scope mutation；Map 不进入配置保存。
     this.statsByName = new Map()
@@ -151,10 +249,23 @@ export class RolegroupCardController {
     this.statsGeneration = 0
     this.statsActive = false
     this.statsScopeRevision = this.scope.getSnapshot().revision
-    this.store = createSnapshotStore(() => this.projection(), () => {
-      // catalog 懒加载：卡片展开（组件首次订阅）且 idle 时才拉取
-      if (this.catalogStatus === 'idle') this.loadCatalog()
-    })
+    // 额度偏好是插件 Config 的可选布尔项；数据、凭据与查询结果不持久化。
+    this.usageReader = undefined
+    this.modelSettingsNavigator = undefined
+    this.usageEnabled = this.scope.getSnapshot().value?.usageEnabled === true
+    this.usageActive = false
+    this.usageGeneration = 0
+    this.usageStatus = 'idle' // idle | loading | ready | error | unavailable
+    this.usageError = null
+    this.usageByProvider = new Map() // provider -> 已接受的最后一个成功/确定状态 entry
+    this.usageProviderErrors = new Map() // provider -> 仅当尚无 last-good 时的 error entry
+    this.usageStaleProviders = new Set() // 有 last-good 但本轮 error/整体失败/刷新中的 provider
+    this.store = createSnapshotStore(
+      () => this.projection(),
+      // 可见性由 snapshot store 订阅者唯一决定；首次展开才懒加载，隐藏期只 stale 不请求。
+      () => this.onFirstCatalogSubscriber(),
+      () => { this.catalogVisible = false },
+    )
     this.unsubscribeScope = scope.subscribe(() => this.onScopeChange())
   }
 
@@ -173,18 +284,57 @@ export class RolegroupCardController {
       fillUnavailableRoutes: () => this.fillUnavailableRoutes(),
       setStatsActive: (active) => this.setStatsActive(active),
       refreshStats: () => this.refreshStats(),
+      setUsageEnabled: (enabled) => this.setUsageEnabled(enabled),
+      setUsageActive: (active) => this.setUsageActive(active),
+      refreshUsage: () => this.refreshUsage(),
+      onOpenModelSettings: (provider) => this.openModelSettings(provider),
     }
   }
 
-  /** 停止观察 scope 并压制迟到的写/目录/配置结算。 */
+  /**
+   * 停止观察 scope 并压制迟到的写/目录/配置结算。
+   * dispose 推进 generation、清掉待执行刷新；之后成功/失败/partial 都不再 publish，
+   * 也不触碰草稿、选择修复、fallbackModels 或路由绑定。
+   */
   dispose() {
     this.disposed = true
     this.saveGeneration += 1
     this.catalogGeneration += 1
+    this.catalogRefreshScheduled = false
+    this.catalogVisible = false
+    this.catalogRequestPending = false
     this.statsGeneration += 1
     this.statsActive = false
+    this.usageGeneration += 1
+    this.usageActive = false
+    this.modelSettingsNavigator = undefined
     this.unsubscribeScope?.()
     this.store.clear()
+  }
+
+  /** 首次订阅（面板可见）：仅 stale/error/无 last-good 时懒加载；fresh 重进不重拉。 */
+  onFirstCatalogSubscriber() {
+    if (this.disposed) return
+    this.catalogVisible = true
+    // 保存成功反馈只属于上一次面板会期；重开时清掉旧快照，避免“保存成功”残留。
+    // 不清除草稿/配置/选择，也不取消在飞写操作；其它错误或冲突反馈不受影响。
+    if (this.succeeded) {
+      this.succeeded = false
+      this.publish()
+    }
+    if (this.catalogRefreshScheduled) return
+    // 已有请求在飞：覆盖当前失效版本时去重；旧覆盖范围必须登记一次尾随刷新。
+    if (this.catalogRequestPending) {
+      if (this.catalogRequestInvalidation !== this.catalogInvalidation) this.scheduleCatalogRefresh()
+      return
+    }
+    // 防御：fresh/refreshing 名义状态但根本没有 last-good 时必须重拉，不能被提前返回吞掉。
+    if (this.lastGoodCatalog === null) {
+      void this.startCatalogRefresh()
+      return
+    }
+    if (this.catalogStatus === 'fresh') return
+    void this.startCatalogRefresh()
   }
 
   // --- 读取面 ---
@@ -372,23 +522,282 @@ export class RolegroupCardController {
     this.publish()
   }
 
-  onScopeChange() {
+  // --- 额度与余额：Config 开关、active 门槛、per-provider last-good（design D5/D7） ---
+  /** 宿主 settings.notice 桥提供的 openSettings；缺席时视图仅显示配置说明。 */
+  setModelSettingsNavigator(navigator) {
     if (this.disposed) return
-    const scopeRevision = this.scope.getSnapshot().revision
-    const scopeChanged = scopeRevision !== this.statsScopeRevision
-    this.statsScopeRevision = scopeRevision
-    // 外部（他处保存/热重载）推进了 revision：草稿与新生效值一致则静默收编，否则置冲突（对齐 C8）
-    if (!this.saving && this.drafts !== undefined && this.scope.getSnapshot().revision !== this.draftRevision) {
-      this.succeeded = false
-      if (serializeRows(this.effectiveRows()) === serializeRows(this.draftRows())) this.clearDraft()
-      else {
-        this.conflicted = true
-        this.failed = false
-        this.failureKind = null
+    this.modelSettingsNavigator = typeof navigator === 'function' ? navigator : undefined
+    this.publish()
+  }
+
+  openModelSettings(provider) {
+    if (this.disposed || this.modelSettingsNavigator === undefined) return
+    const sectionId = provider === 'opencode-go' ? 'models'
+      : provider === 'deepseek-account' ? 'account' : undefined
+    if (sectionId !== undefined) this.modelSettingsNavigator(sectionId)
+  }
+
+  /** 注入独立 usage reader；mount 本身不得 read，即使 enabled/active 已为 true。 */
+  setUsageChannel(reader) {
+    if (this.disposed) return
+    this.usageReader = reader
+    if (this.usageStatus === 'unavailable') {
+      this.usageStatus = 'idle'
+      this.usageError = null
+    }
+    this.publish()
+  }
+
+  setUsageChannelUnavailable(code = 'channel-unavailable') {
+    if (this.disposed) return
+    this.usageGeneration += 1
+    this.usageReader = undefined
+    this.usageStatus = 'unavailable'
+    this.usageError = usageSafeError(code, 'channel-unavailable')
+    this.usageProviderErrors.clear()
+    for (const provider of this.usageByProvider.keys()) this.usageStaleProviders.add(provider)
+    this.publish()
+  }
+
+  /** 清理本次插件挂载的 reader（卸载 effect）；作废在飞请求且不保留闭包引用。 */
+  clearUsageChannel() {
+    if (this.disposed) return
+    this.usageReader = undefined
+    this.usageGeneration += 1
+    if (this.usageStatus === 'loading') this.usageStatus = 'idle'
+    this.publish()
+  }
+
+  /** 把插件级布尔偏好写回 settings；写失败时回退本次本地切换，不伪造已保存。 */
+  persistUsageEnabled(next) {
+    if (typeof this.scope?.mutate !== 'function') return
+    const revision = this.scope.getSnapshot().revision
+    const revert = () => {
+      if (!this.disposed && this.usageEnabled === next) {
+        this.usageEnabled = !next
+        this.publish()
       }
     }
-    this.lastTakeover = this.isTakeover()
-    this.repairSelection()
+    try {
+      const pending = this.scope.mutate([{ op: 'set', path: ['usageEnabled'], value: next }], revision)
+      Promise.resolve(pending).then(() => {
+        if (this.disposed) return
+        const actual = this.scope.getSnapshot().value?.usageEnabled === true
+        if (actual !== this.usageEnabled) {
+          this.usageEnabled = actual
+          this.publish()
+        }
+      }, revert)
+    } catch { revert() }
+  }
+
+  /**
+   * 总开关是插件级持久偏好：关闭递增 generation、立即隐藏公开数值并让迟到结果失效；
+   * 私有 last-good 保留但不发布。new controller 从 settings 读取偏好，active 门槛始终不变。
+   */
+  setUsageEnabled(enabled) {
+    if (this.disposed) return
+    const next = enabled === true
+    if (next === this.usageEnabled) return
+    this.usageEnabled = next
+    this.persistUsageEnabled(next)
+    if (!next) {
+      this.usageGeneration += 1
+      this.usageStatus = 'idle'
+      this.usageError = null
+      this.usageProviderErrors.clear()
+      this.publish()
+      return
+    }
+    if (this.usageActive && this.usageReader !== undefined) {
+      void this.refreshUsage()
+      return
+    }
+    this.publish()
+  }
+
+  /**
+   * usage tab 活跃位：离开必须 active=false、作废旧代并隐藏公开数值；
+   * 返回且 enabled&&reader 存在时发起新一代查询；enabled 保留也不得绕过 active 门槛。
+   */
+  setUsageActive(active) {
+    if (this.disposed) return
+    const next = active === true
+    if (next === this.usageActive) return
+    this.usageActive = next
+    if (!next) {
+      this.usageGeneration += 1
+      if (this.usageStatus === 'loading') this.usageStatus = 'idle'
+      this.usageProviderErrors.clear()
+      this.publish()
+      return
+    }
+    if (this.usageEnabled && this.usageReader !== undefined) {
+      void this.refreshUsage()
+      return
+    }
+    this.publish()
+  }
+
+  usageStillCurrent(generation) {
+    return generation === this.usageGeneration && !this.disposed && this.usageEnabled && this.usageActive
+  }
+
+  failUsageRead(code) {
+    const safeCode = typeof code === 'string' && code !== '' ? code : 'read-error'
+    this.usageStatus = safeCode === 'channel-unavailable' || safeCode === 'mount-unavailable' || safeCode === 'mount-failed'
+      ? 'unavailable'
+      : 'error'
+    this.usageError = usageSafeError(safeCode)
+    for (const provider of this.usageByProvider.keys()) this.usageStaleProviders.add(provider)
+    this.publish()
+  }
+
+  mergeUsagePayload(providers) {
+    const present = new Set()
+    for (const entry of providers) {
+      if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) continue
+      if (!USAGE_PROVIDER_ORDER.includes(entry.provider)) continue
+      const provider = entry.provider
+      present.add(provider)
+      if (entry.kind === 'error') {
+        const code = typeof entry.error?.code === 'string' && entry.error.code !== ''
+          ? entry.error.code
+          : 'unavailable'
+        this.usageProviderErrors.set(provider, {
+          provider,
+          kind: 'error',
+          ...(typeof entry.queriedAt === 'string' ? { queriedAt: entry.queriedAt } : {}),
+          error: usageSafeError(code),
+        })
+        if (this.usageByProvider.has(provider)) {
+          this.usageStaleProviders.add(provider)
+        } else {
+          this.usageStaleProviders.delete(provider)
+        }
+        continue
+      }
+      if (!USAGE_ACCEPTED_KINDS.has(entry.kind)) continue
+      this.usageByProvider.set(provider, clonePlainCatalog(entry))
+      this.usageProviderErrors.delete(provider)
+      this.usageStaleProviders.delete(provider)
+    }
+    for (const provider of USAGE_PROVIDER_ORDER) {
+      if (!present.has(provider) && this.usageByProvider.has(provider)) {
+        this.usageStaleProviders.add(provider)
+      }
+    }
+  }
+
+  /**
+   * 主动读取只允许 enabled && active && reader && !disposed；关闭/离开/未激活/未开开关均零 RPC。
+   * 返回的 response 只有当前 generation 且仍满足门槛才可更新 last-good/stale/error 并发布。
+   */
+  async refreshUsage() {
+    if (this.disposed || !this.usageEnabled || !this.usageActive) return
+    const reader = this.usageReader
+    if (typeof reader !== 'function') {
+      this.usageGeneration += 1
+      this.usageStatus = 'unavailable'
+      this.usageError = usageSafeError('channel-unavailable')
+      this.publish()
+      return
+    }
+    const generation = ++this.usageGeneration
+    this.usageStatus = 'loading'
+    this.usageError = null
+    this.publish()
+    let response
+    try {
+      response = await reader()
+    } catch {
+      if (!this.usageStillCurrent(generation)) return
+      this.failUsageRead('read-error')
+      return
+    }
+    if (!this.usageStillCurrent(generation)) return
+    if (response?.ok !== true
+      || response.value === null || typeof response.value !== 'object' || Array.isArray(response.value)
+      || !Array.isArray(response.value.providers)) {
+      const code = typeof response?.error?.code === 'string' && response.error.code !== ''
+        ? response.error.code
+        : 'read-error'
+      this.failUsageRead(code)
+      return
+    }
+    this.mergeUsagePayload(response.value.providers)
+    this.usageStatus = 'ready'
+    this.usageError = null
+    this.publish()
+  }
+
+  /** provider 关联集合只从 effectiveRows 主路由与每条 fallbackModels 解析，不看未保存草稿。 */
+  usageRoleRelatedProviders() {
+    const related = new Set()
+    let rows = []
+    try { rows = this.effectiveRows() } catch { rows = [] }
+    for (const row of rows) {
+      const provider = typeof row.provider === 'string' ? row.provider.trim() : ''
+      if (provider !== '') related.add(provider)
+      if (Array.isArray(row.fallbackModels)) {
+        for (const ref of row.fallbackModels) {
+          const parsed = parseRouteRef(ref)
+          if (parsed !== undefined) related.add(parsed.provider)
+        }
+      }
+    }
+    return related
+  }
+
+  usageProviderItems() {
+    if (!this.usageEnabled || !this.usageActive) return []
+    const related = this.usageRoleRelatedProviders()
+    const items = []
+    for (const provider of USAGE_PROVIDER_ORDER) {
+      const accepted = this.usageByProvider.get(provider)
+      const providerError = this.usageProviderErrors.get(provider)
+      const raw = accepted ?? providerError
+      if (raw === undefined) continue
+      const stale = accepted !== undefined
+        && (this.usageStaleProviders.has(provider) || this.usageStatus === 'loading')
+      items.push(Object.freeze({
+        ...clonePlainCatalog(raw),
+        roleRelated: related.has(provider),
+        configured: raw.kind !== 'unconfigured',
+        collapsible: raw.kind === 'unconfigured' && !related.has(provider),
+        stale,
+        possiblyExpired: stale,
+        ...(providerError?.kind === 'error' ? { error: clonePlainCatalog(providerError.error) } : {}),
+      }))
+    }
+    return items
+  }
+
+  onScopeChange() {
+    if (this.disposed) return
+    const snapshot = this.scope.getSnapshot()
+    const scopeRevision = snapshot.revision
+    const scopeChanged = scopeRevision !== this.statsScopeRevision
+    this.statsScopeRevision = scopeRevision
+    const nextRoleContent = scopeRoleContent(snapshot)
+    const roleContentChanged = nextRoleContent !== this.lastScopeRoleContent
+    // 额度偏好与角色内容共用 revision；仅偏好变化必须推进草稿栅栏，而不是制造冲突。
+    this.usageEnabled = snapshot.value?.usageEnabled === true
+    if (!this.saving && this.drafts !== undefined && scopeRevision !== this.draftRevision) {
+      if (roleContentChanged) {
+        this.succeeded = false
+        if (serializeRows(this.effectiveRows()) === serializeRows(this.draftRows())) this.clearDraft()
+        else {
+          this.conflicted = true
+          this.failed = false
+          this.failureKind = null
+        }
+      } else {
+        this.draftRevision = scopeRevision
+      }
+    }
+    this.lastScopeRoleContent = nextRoleContent
+    if (roleContentChanged) this.repairSelection()
     if (scopeChanged && this.statsActive) void this.refreshStats()
     this.publish()
   }
@@ -399,8 +808,10 @@ export class RolegroupCardController {
    *   [] = 模型明确声明不支持推理档位。
    */
   effortsOf(provider, model) {
-    if (this.catalogStatus !== 'ready') return undefined
-    const group = this.catalogGroups.find((candidate) => candidate.id === provider)
+    // 全局 stale/error/refreshing 或 provider 级 stale：旧元数据只展示，不参与硬校验。
+    if (!this.catalogActionable()) return undefined
+    if (this.catalogStaleProviderSet().has(provider)) return undefined
+    const group = this.lastGoodCatalog.groups.find((candidate) => candidate.id === provider)
     const entry = group?.models?.find((candidate) => candidate.id === model)
     if (entry === undefined) return undefined
     const efforts = entry.reasoning?.efforts
@@ -409,10 +820,12 @@ export class RolegroupCardController {
 
   /** 目录就绪时，provider 不在已注册清单里的角色行（「按可用模型补齐」的作用对象）。 */
   routeGapsOf(rows) {
-    if (this.catalogStatus !== 'ready') return []
-    const registered = new Set(this.catalogGroups.map((group) => group.id))
+    // 只读展示：存在 last-good 时即使 stale/error 也保留上次已确认缺口，供 UI 渲染禁用按钮；
+    // 是否可操作由 catalogActionable() / catalog.actionable 单独决定（fill 仍先检查 actionable）。
+    if (this.lastGoodCatalog === null) return []
+    const registered = new Set(this.lastGoodCatalog.groups.map((group) => group.id))
     // 拉取失败的 provider 不在 groups 里，但它是「未知」而非「未注册」——不能据此一键改掉用户的绑定。
-    const failed = new Set(this.catalogFailures.map((failure) => failure.id))
+    const failed = this.catalogStaleProviderSet()
     return rows
       .filter((row) => typeof row.provider === 'string' && row.provider.trim() !== ''
         && !registered.has(row.provider) && !failed.has(row.provider))
@@ -425,13 +838,15 @@ export class RolegroupCardController {
    * 只改草稿，用户仍需点「保存」才生效。
    */
   fillUnavailableRoutes() {
-    if (!this.editable() || this.catalogStatus !== 'ready') return
+    if (!this.editable() || !this.catalogActionable()) return
+    const staleProviders = this.catalogStaleProviderSet()
+    const confirmedGroups = this.lastGoodCatalog.groups.filter((group) => !staleProviders.has(group.id))
     const gaps = this.routeGapsOf(this.drafts !== undefined ? this.draftRows() : this.effectiveRows())
     if (gaps.length === 0) return
-    const registered = new Set(this.catalogGroups.map((group) => group.id))
-    let target = this.catalogDefault
+    const registered = new Set(confirmedGroups.map((group) => group.id))
+    let target = this.lastGoodCatalog.default
     if (target === undefined || !registered.has(target.provider)) {
-      const group = this.catalogGroups.find((candidate) => (candidate.models ?? []).length > 0)
+      const group = confirmedGroups.find((candidate) => (candidate.models ?? []).length > 0)
       const model = group?.models?.[0]
       target = group === undefined || model === undefined ? undefined : { provider: group.id, model: model.id }
     }
@@ -653,43 +1068,153 @@ export class RolegroupCardController {
   }
 
   retryCatalog() {
-    return this.loadCatalog()
+    if (this.disposed) return Promise.resolve()
+    // 手动刷新立即发起新一代；它就是当前 invalidation 的处理，取消尚未执行的合并微任务。
+    // 与事件刷新一样只更新目录投影，不写 scope、不改绑/不改草稿与备用链。
+    this.catalogRefreshScheduled = false
+    return this.startCatalogRefresh()
   }
 
-  async loadCatalog() {
-    if (this.disposed || this.catalogStatus === 'loading') return
-    const generation = this.catalogGeneration
-    this.catalogStatus = 'loading'
-    this.catalogPartial = false
-    this.publish()
-    try {
-      const response = await this.ctx.remote.models.catalog()
-      if (generation !== this.catalogGeneration || this.disposed) return
-      if (response && response.ok) {
-        this.catalogGroups = response.value?.groups ?? []
-        this.catalogDefault = response.value?.default
-        this.catalogFailures = response.value?.failures ?? []
-        this.catalogPartial = this.catalogFailures.length > 0
-        this.catalogStatus = 'ready'
-      } else {
-        this.catalogStatus = 'error'
-      }
-    } catch {
-      if (generation !== this.catalogGeneration || this.disposed) return
-      this.catalogStatus = 'error'
+  /** 目录是否全局新鲜且可据其进行补齐/推理硬校验（design D4）。 */
+  catalogActionable() {
+    if (this.disposed || this.catalogError !== null || this.lastGoodCatalog === null) return false
+    if (this.catalogStatus !== 'fresh' && this.catalogStatus !== 'refreshing') return false
+    // 手动从 fresh 刷新且无新失效：status 是 refreshing，但旧 last-good 仍属当前失效版本，
+    // 不得误当全局 stale；一旦 invalidation 领先（或 error/stale）才关闭补齐与硬校验。
+    return this.catalogGoodInvalidation === this.catalogInvalidation
+  }
+
+  /** 失败/未确认 provider 名单；仅 partial failures 中的 provider 标「可能过期」。 */
+  catalogStaleProviderIds() {
+    const ids = []
+    for (const failure of this.lastGoodCatalog?.failures ?? []) {
+      const id = catalogFailureId(failure)
+      if (id !== undefined && !ids.includes(id)) ids.push(id)
     }
+    return ids
+  }
+
+  catalogStaleProviderSet() {
+    return new Set(this.catalogStaleProviderIds())
+  }
+
+  /**
+   * 目录事件桥逐项注册结果：仅当所需 Remote/ctx 订阅缺席或抛错时传非空失败名单，
+   * 供 UI 明确提示“自动刷新不可用”并保留手动刷新；全部成功传 []（不显示降级）。
+   */
+  setCatalogEventBridgeFailures(failures = []) {
+    if (this.disposed) return
+    const normalized = []
+    for (const name of Array.isArray(failures) ? failures : []) {
+      if (typeof name === 'string' && name !== '' && !normalized.includes(name)) normalized.push(name)
+    }
+    const changed = normalized.length !== this.catalogEventFailures.length
+      || normalized.some((name, index) => name !== this.catalogEventFailures[index])
+    if (!changed) return
+    this.catalogEventFailures = Object.freeze(normalized)
     this.publish()
+  }
+
+  /**
+   * 通知目录失效：同步推进 invalidation、标 stale；同 tick 多个事件只合并调度一个微任务，
+   * 可见且非 disposed 时即使已有请求在飞也启动一个尾随新代（design D2/D3）。
+   * 隐藏时只记 stale，不发 RPC；不改 drafts/selection/fallbackModels/scope。
+   */
+  invalidateCatalog() {
+    if (this.disposed) return
+    this.catalogInvalidation += 1
+    const alreadyStale = this.catalogStatus === 'stale' && this.catalogError === null
+    this.catalogStatus = 'stale'
+    this.catalogError = null
+    if (!alreadyStale) this.publish()
+    this.scheduleCatalogRefresh()
+  }
+
+  /** 可见时合并调度一次尾随请求；隐藏/disposed 只保留 invalidation，等待重进处理。 */
+  scheduleCatalogRefresh() {
+    if (this.disposed || !this.catalogVisible || this.catalogRefreshScheduled) return
+    this.catalogRefreshScheduled = true
+    queueMicrotask(() => {
+      if (!this.catalogRefreshScheduled) return
+      this.catalogRefreshScheduled = false
+      if (this.disposed || !this.catalogVisible) return
+      void this.startCatalogRefresh()
+    })
+  }
+
+  /**
+   * 发起一轮目录 RPC：每次真正发出请求都 ++catalogGeneration 并捕获 requestInvalidation。
+   * 只有 generation 仍是最新且请求覆盖全部 invalidation 的成功才可标 fresh；
+   * 旧 generation 的成功/失败/partial 在结算处直接忽略（latest-wins），dispose 同样使结算无效。
+   * 这里只改目录字段与投影，不调用 scope.mutate / repairSelection / 路由或备用链重写。
+   */
+  startCatalogRefresh() {
+    if (this.disposed) return Promise.resolve()
+    const generation = ++this.catalogGeneration
+    const requestInvalidation = this.catalogInvalidation
+    this.catalogRequestInvalidation = requestInvalidation
+    this.catalogRequestPending = true
+    this.catalogStatus = 'refreshing'
+    this.catalogError = null
+    this.publish()
+    const settle = async () => {
+      let response
+      try {
+        response = await this.ctx.remote.models.catalog()
+      } catch (error) {
+        if (generation !== this.catalogGeneration || this.disposed) return
+        this.catalogRequestPending = false
+        const code = typeof error?.code === 'string' && error.code !== '' ? error.code : 'catalog-error'
+        this.catalogStatus = 'error'
+        this.catalogError = Object.freeze({
+          kind: this.lastGoodCatalog === null ? 'cold' : 'warm',
+          code,
+        })
+        this.publish()
+        if (requestInvalidation !== this.catalogInvalidation) this.scheduleCatalogRefresh()
+        return
+      }
+      if (generation !== this.catalogGeneration || this.disposed) return
+      this.catalogRequestPending = false
+      if (response && response.ok) {
+        this.lastGoodCatalog = makeCatalogSnapshot(response, this.lastGoodCatalog)
+        this.catalogError = null
+        if (requestInvalidation === this.catalogInvalidation) {
+          this.catalogGoodInvalidation = requestInvalidation
+          this.catalogStatus = 'fresh'
+        } else {
+          // 请求开始后又有失效：可作 SWR 使用，但不得把旧代结果标 fresh/确认。
+          this.catalogStatus = 'stale'
+        }
+        this.publish()
+        if (requestInvalidation !== this.catalogInvalidation) this.scheduleCatalogRefresh()
+        return
+      }
+      const code = typeof response?.error?.code === 'string' && response.error.code !== ''
+        ? response.error.code
+        : 'catalog-error'
+      this.catalogStatus = 'error'
+      this.catalogError = Object.freeze({
+        kind: this.lastGoodCatalog === null ? 'cold' : 'warm',
+        code,
+      })
+      this.publish()
+      if (requestInvalidation !== this.catalogInvalidation) this.scheduleCatalogRefresh()
+    }
+    return settle()
   }
 
   /**
    * 目录合并（对齐 C8 subagentModelCandidates）：目录内路由标 available:true；
    * 已存/草稿路由不在目录 → 保留为 available:false 的选项（不静默丢配置）。
+   * 纯投影函数：只读取 lastGoodCatalog 与调用方 rows，不删除/改写草稿、绑定或备用链。
    */
   mergedGroups(rows) {
-    if (this.catalogStatus !== 'ready') return []
+    const snapshot = this.lastGoodCatalog
+    if (snapshot === null) return []
     const seen = new Set()
     const keyOf = (provider, model) => `${provider}\u0000${model}`
-    const groups = this.catalogGroups.map((group) => ({
+    const groups = snapshot.groups.map((group) => ({
       ...group,
       models: (group.models ?? []).map((model) => {
         seen.add(keyOf(group.id, model.id))
@@ -771,7 +1296,18 @@ export class RolegroupCardController {
       saveFeedback,
       conflicted: this.conflicted,
       rows,
-      catalog: { status: this.catalogStatus, groups: this.mergedGroups(rows), partial: this.catalogPartial },
+      // 目录投影只读派生自 lastGoodCatalog/状态；刷新/失败/partial 都不得在这里或调用方
+      // 触发 repairSelection、scope.mutate 或路由/备用链重写。
+      catalog: {
+        status: this.catalogStatus,
+        groups: this.mergedGroups(rows),
+        partial: this.lastGoodCatalog?.partial === true,
+        error: this.catalogError,
+        staleProviders: this.catalogStaleProviderIds(),
+        hasLastGood: this.lastGoodCatalog !== null,
+        actionable: this.catalogActionable(),
+        autoRefreshAvailable: this.catalogEventFailures.length === 0,
+      },
       /** provider 未注册的行（catalog 就绪才计算）。 */
       routeGaps: this.routeGapsOf(this.drafts !== undefined ? this.draftRows() : rows),
       basePresent: Array.isArray(snapshot.base?.roles),
@@ -790,6 +1326,17 @@ export class RolegroupCardController {
             effectiveRoutes: this.statsEffectiveRoutes,
           },
         }),
+      }),
+      // 额度/余额公开投影：关闭或离开时 providers 恒空（无数值），私有 last-good 仅在重新激活
+      // 且开启后以 possiblyExpired 展示；任何刷新/切换都不触碰 rows/选择/fallbackModels/scope。
+      usage: Object.freeze({
+        enabled: this.usageEnabled,
+        active: this.usageActive,
+        status: this.usageStatus,
+        error: this.usageError,
+        channelAvailable: typeof this.usageReader === 'function',
+        modelSettingsAvailable: this.modelSettingsNavigator !== undefined,
+        providers: Object.freeze(this.usageProviderItems()),
       }),
     }
   }

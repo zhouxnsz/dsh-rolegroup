@@ -25,10 +25,13 @@ Roles do not inherit the parent session's conversation history or the bodies of 
 - Do not prescribe the expected verdict distribution ("should be all true / should find problems"); ask for itemized judgements and evidence;
 - A subagent's conclusion is input, not a verdict. Spot-check quotes; do not adopt a confident report that cannot show evidence.
 
+Delegation is not the default action. Delegate only when the deliverable, write ownership, acceptance, and benefit from the role's model are explicit; if there is no clear benefit, keep the work in the main session. The main session owns execution batches, dependencies, integration, the final diff, and stopping. Continue the same implementation through `send_message`, keep one writer for a shared file, and involve reviewers at frozen integration or high-risk checkpoints. Stop on repeated failures, transport errors, or a lack of new evidence; never retry automatically. The main session reads the on-disk state before taking over. Do not start new child tasks after the user questions scope or elapsed time.
+
 ### Working with specification-driven workflows
 
 These are usage conventions, not a built-in OpenSpec integration.
 
+- OpenSpec checkboxes are acceptance items, not a delegation count. The main session first forms independently deliverable execution batches. Small edits, repeated iteration in the same files, or work needing continuous coordination can stay in the main session; use `coder` only when its model offers a real benefit;
 - For OpenSpec, the main session should pass `coder` the `changeRoot` returned by `status`, plus the `contextFiles`, required context, and each task's `sourcePath` / `line` returned by `instructions apply`, rather than only the change name;
 - When several `coder` agents run in parallel, only the main session checks off items in task status files; each `coder` changes code and tests only. With one `coder` working serially, it can check items off as directed by the apply skill;
 - `openspec validate <change> --strict` checks structure. It does not replace verify or prove that specs were left unchanged; inspect `git diff` for spec changes.

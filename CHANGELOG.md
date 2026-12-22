@@ -3,6 +3,36 @@
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 版本纪律见 `AGENTS.md`「提交与发布」。
 
+## [0.19.0] — 2026-12-22
+
+### Added
+
+- 模型目录支持五类失效事件与连接重置、可见时刷新、隐藏只标 stale、重进恢复、SWR、latest-wins、partial 单 provider 过期和常驻手动刷新；刷新中也可显式启动新一代请求。目录变化不改角色草稿、已存绑定、当前选择、主路由或备用链，stale 元数据只展示而不新增保存错误。
+- 设置 → 角色配置新增「额度与余额」tab。owner-only Typert Remote 提供 OpenCode rolling / weekly / monthly 窗口与 DeepSeek 充值/奖励钱包；401、403、429、超时和畸形响应使用固定安全错误，不伪造 0 或成功结果，未配置 provider 可经官方设置导航桥到达对应页面。
+- 新增独立 `usageEnabled` Config 布尔偏好，首次默认关闭，开启后跨 Cmd+R、插件重载和新 controller 保留，直到主动关闭；只有开启且额度 tab 激活时才查询，关闭或离开立即隐藏并作废在飞结果，写入失败回退本地切换。
+- OpenCode 重置时间按 Asia/Shanghai 显示为 `yyyy年MM月dd日 HH:mm:ss`；DeepSeek 金额正文用字符串舍入显示两位小数，完整原始字符串保留在悬浮提示，Host / Remote 不改写精度。
+
+### Changed
+
+- 「刷新目录」归入摘要与详情操作组，保留加载状态和 12px 间距，不再独占一行。委派说明进一步明确独立交付、写所有权、验收、主会话集成/止损、同角色续作与共享文件单写者。
+- 单个 provider 本轮失败时，旧额度值与本轮安全错误同屏；下一次成功再清除错误。README / MODELS / ADVANCED 与 OpenSpec 主 specs 已同步。
+
+### Fixed
+
+- 隐藏期失效且旧请求在飞时，重进按 invalidation 覆盖范围补一次尾随请求，旧请求成功或失败均不会卡在 stale。
+- 保存成功提示不再跨设置节会期残留；usage Client metadata 改为自包含 strict parser + JSON Schema，真实 Client `$mount` 可注册并清理 stats 与 usage 两条通道。
+- 修复未配置入口的生产接线：OpenCode 导航到 `models`，DeepSeek 账号导航到 `account`；槽位或导航面缺席时只显示配置说明，不拼接未经验证的 URL。
+
+### 验证
+
+- `npm test` 390 passed；`npm run build:client` 重建且重复构建产物一致；`openspec validate --specs` 2 passed；`git diff --check` 通过。
+- 实机抽查三个 tab、格式化时间与钱包、新开页面/controller 后开关保持开启、连续手动刷新正常。OpenSpec 变更已归档到 `openspec/changes/archive/2026-12-22-refresh-model-catalog-and-add-balances/`。
+- UNVERIFIED：真实五类事件投递与 connection/reset、未配置状态下的真实导航点击、Desktop/CLI、实网 provider 响应及 401/403/429、真实非 owner 拒绝与秘密扫描、精确 720px/窄容器/暗色主题。
+
+Model catalogs now refresh from invalidation signals with visibility gating, SWR, latest-wins, partial-provider freshness, and in-flight manual refreshes. A new owner-only Usage and balances tab exposes OpenCode plan windows and DeepSeek wallets through Host-held credentials, safe error mapping, and model/account navigation. The independent `usageEnabled` Config preference persists across reloads until manually disabled, while queries still require an active tab. This release also fixes hidden invalidation follow-ups, stale save feedback, visible provider errors over last-good values, and production settings navigation. Offline verification reports 390 passing tests, reproducible client builds, two validated main specs, and a clean diff check. Real event delivery, unconfigured navigation clicks, Desktop/CLI, live provider responses, and exact responsive/theme behavior remain UNVERIFIED.
+
+---
+
 ## [0.18.0] — 2026-12-16
 
 ### Breaking
