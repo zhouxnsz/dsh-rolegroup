@@ -7860,6 +7860,8 @@ await okAsync('docs: MODELS 表 = 内置默认（单一事实源）+ 中英一�
   assert.ok(!/8 个(在册角色|「角色)/.test(zhReadme), 'README 不得残留「8 个角色」的旧数字')
   assert.ok(!zhReadme.includes('156 项'), 'README 不得残留 156 项测试的旧数字')
   const enReadme = readFileSync(join(root, 'README.en.md'), 'utf8')
+  const zhAdvanced = readFileSync(join(root, 'ADVANCED.md'), 'utf8')
+  const enAdvanced = readFileSync(join(root, 'ADVANCED.en.md'), 'utf8')
   assert.ok(!/156 cases/.test(enReadme), 'README.en.md 不得残留 156 cases')
   for (const [file, md] of [['README.md', zhReadme], ['README.en.md', enReadme]]) {
     assert.ok(md.includes('badge/roles-7-0f766e'), `${file} 的 roles badge 必须是 7`)
@@ -7871,14 +7873,14 @@ await okAsync('docs: MODELS 表 = 内置默认（单一事实源）+ 中英一�
   }
   assert.ok(zhReadme.includes(`本文描述 **${pkg.version}**`), '中文顶部版本必须随 package.json 更新')
   assert.ok(enReadme.includes(`This README describes **${pkg.version}**`), '英文顶部版本必须随 package.json 更新')
-  assert.ok(zhReadme.includes('文档回填、报告、spec 维护也走 `coder`'), '中文 README 必须写清文档改道')
-  assert.ok(zhReadme.includes('纯文档任务以简报为规格') && zhReadme.includes('目标文件、事实来源与风格要求'),
-    '中文 README 必须写清纯文档简报合同')
-  assert.ok(enReadme.includes('Documentation backfill, reports, and spec maintenance also go to `coder`'),
-    '英文 README 必须写清文档改道')
-  assert.ok(enReadme.includes('a documentation-only brief is the spec')
-    && enReadme.includes('target files, factual sources, and style requirements'),
-    '英文 README 必须写清纯文档简报合同')
+  assert.ok(zhAdvanced.includes('文档回填、报告、spec 维护也走 `coder`'), '中文 ADVANCED 必须写清文档改道')
+  assert.ok(zhAdvanced.includes('纯文档任务以简报为规格') && zhAdvanced.includes('目标文件、事实来源与风格要求'),
+    '中文 ADVANCED 必须写清纯文档简报合同')
+  assert.ok(enAdvanced.includes('Documentation backfill, reports, and spec maintenance also go to `coder`'),
+    '英文 ADVANCED 必须写清文档改道')
+  assert.ok(enAdvanced.includes('a documentation-only brief is the spec')
+    && enAdvanced.includes('target files, factual sources, and style requirements'),
+    '英文 ADVANCED 必须写清纯文档简报合同')
   // AC-7：写作风格笔记是本机文件，不得入库
   assert.equal(existsSync(join(root, 'STYLE.md')), false, 'STYLE.md 不得出现在仓库里（应放 AGENTS.local.md）')
 })
@@ -8027,8 +8029,8 @@ await okAsync('docs: ADVANCED 锁 Team/备用链用户语义，当前文档删�
   ]) {
     for (const pattern of patterns) assert.match(block, pattern, `${file} 备用链缺少用户语义 ${pattern}`)
   }
-  assert.match(zhReadme, /无法复现的按 UNVERIFIED 处理/)
-  assert.match(enReadme, /unreproducible facts are marked UNVERIFIED/)
+  assert.match(zhAdvanced, /无法复现的按 UNVERIFIED 处理/)
+  assert.match(enAdvanced, /unreproducible facts are marked UNVERIFIED/)
 
   const zhTeam = headingBlock(zhAdvanced, '### Team 兼容（按角色开启）')
   const enTeam = headingBlock(enAdvanced, '### Team compatibility (per-role opt-in)')
@@ -8090,7 +8092,7 @@ await okAsync('docs: ADVANCED 锁 Team/备用链用户语义，当前文档删�
   const preamble = changelog.slice(0, firstVersion)
   assert.doesNotMatch(preamble, /0\.7\.0|dist-tags|npm[^\n]*latest/i, 'CHANGELOG 顶部不得保留内部里程碑史或动态 npm 注记')
   const versionHeadings = [...changelog.matchAll(/^## \[[^\]]+\].*$/gm)].map((match) => match[0])
-  assert.deepEqual(versionHeadings.slice(0, 2), ['## [0.21.0] — 2026-12-28', '## [0.20.0] — 2026-12-28'],
+  assert.deepEqual(versionHeadings.slice(0, 2), ['## [0.21.1] — 2026-12-28', '## [0.21.0] — 2026-12-28'],
     'CHANGELOG 前两个版本块必须依次是最新与上一个 release')
 
   const changelogBlock = (version) => {

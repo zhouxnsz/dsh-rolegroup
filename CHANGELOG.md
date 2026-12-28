@@ -3,6 +3,20 @@
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 版本纪律见 `AGENTS.md`「提交与发布」。
 
+## [0.21.1] — 2026-12-28
+
+### Fixed
+
+- 精简双语 README：从 184 行降为 149 行，中文减少约 41% 字符、英文减少约 50%。模型目录刷新、额度与余额、委派简报和证据细则移到 ADVANCED；安装、角色表、两层配置、统计与诊断入口保留。仅调整文档，插件行为不变。
+
+### 验证
+
+- `npm test` 390 passed；文档契约改从 ADVANCED 核对已迁移内容，双语文档链接与章节编号检查通过。`git diff --check` 通过。
+
+The bilingual READMEs are streamlined from 184 to 149 lines, removing roughly 41% of Chinese and 50% of English characters. Catalog freshness, balances, delegation briefs, and evidence details now live in ADVANCED, while installation, roles, configuration, statistics, and diagnostics remain in the README. No plugin behavior changes. Verification: 390 passing tests and a clean diff.
+
+---
+
 ## [0.21.0] — 2026-12-28
 
 ### Changed

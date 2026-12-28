@@ -1,6 +1,6 @@
 # Advanced usage and troubleshooting
 
-For installation, the role table, and common commands, see [README.en.md](README.en.md). This page covers attachments, delegation briefs, fallback chains, Team compatibility, statistics, and diagnostic details.
+For installation, the role table, and common commands, see [README.en.md](README.en.md). This page covers attachments, delegation briefs, fallback chains, Team compatibility, catalog freshness, balances, statistics, and diagnostic details.
 
 ## Attachments and vision
 
@@ -25,6 +25,8 @@ Roles do not inherit the parent session's conversation history or the bodies of 
 - Do not prescribe the expected verdict distribution ("should be all true / should find problems"); ask for itemized judgements and evidence;
 - A subagent's conclusion is input, not a verdict. Spot-check quotes; do not adopt a confident report that cannot show evidence.
 
+Documentation backfill, reports, and spec maintenance also go to `coder`; a documentation-only brief is the spec, no separate plan file is required, and the brief must name target files, factual sources, and style requirements. Documentation-only work must not change code; mixed work stays within the files allowed by the plan or brief.
+
 Delegation is not the default action. Delegate only when the deliverable, write ownership, acceptance, and benefit from the role's model are explicit; if there is no clear benefit, keep the work in the main session. The main session owns execution batches, dependencies, integration, the final diff, and stopping. Continue the same implementation through `send_message`, keep one writer for a shared file, and involve reviewers at frozen integration or high-risk checkpoints. Stop on repeated failures, transport errors, or a lack of new evidence; never retry automatically. The main session reads the on-disk state before taking over. Do not start new child tasks after the user questions scope or elapsed time.
 
 ### Working with specification-driven workflows
@@ -37,6 +39,8 @@ These are usage conventions, not a built-in OpenSpec integration.
 - `openspec validate <change> --strict` checks structure. It does not replace verify or prove that specs were left unchanged; inspect `git diff` for spec changes.
 
 ## Advanced configuration
+
+Restore official defaults writes `enabled=true` + `roles=[]`: zero overrides fall back to the built-in table, and a previously saved explicit table is not migrated automatically by a new release.
 
 ### Fallback chains
 
@@ -75,9 +79,27 @@ The default Agent preset must include control; in the tested environment, `stand
 - **Team compatibility**: opt in per role; see the prerequisites and limits above.
 - **Failures**: validation, write, and conflict failures keep the draft so you can fix it and retry, or discard it explicitly.
 
+### Model catalog freshness
+
+Six signals drive the model catalog: five Remote events `llm/adapters-updated`, `llm/models-updated`, `settings/document-updated`, `credentials/record-updated`, `credentials/reference-updated`, plus connection reset `connection/reset`. While the panel is visible, any signal triggers a refresh; while hidden, it only marks the catalog stale without sending a request. Reopening the panel does not refetch when fresh; stale, cold/warm error, or a missing last-successful catalog each refetch once. The manual Refresh catalog control stays available in fresh, stale, and error states and starts one request immediately; there is no TTL, polling, or background prefetch.
+
+During a refresh the last successful catalog stays visible (SWR). A failed refresh keeps old values and marks them possibly out of date; an initial failure shows a cold error and never presents an empty catalog as success. A partial snapshot is still a success: successful providers use new values, while failed providers keep their previous information and are marked possibly out of date individually, not confirmed unregistered. Refreshes and failures never change unsaved drafts, saved bindings, the current selection, primary routes, or fallback chains; old references outside the catalog stay marked unavailable. When stale or a provider may be out of date, Fill with available models stays visible but disabled, old reasoning metadata is display-only and does not add save errors, and only fresh confirmed providers regain fill and hard validation.
+
+If the host omits a catalog signal or subscription fails, the panel says automatic refresh is unavailable; the other events, statistics tab, settings section, and manual refresh keep working. Client delivery of some events has not been verified in real hosts and depends on the host version.
+
+### Usage and balances
+
+Usage and balances is the third tab, after Role configuration and Usage statistics. Its master switch is off by default. Once enabled, the independent `usageEnabled` boolean preference is saved through the plugin's settings Config and survives Cmd+R, new controllers, and plugin reloads until the user turns it off and the preference is removed. This plugin-level field stays separate from role rows and uses the Host settings channel shared by Web and Desktop. No usage values, balances, credentials, or query results are persisted. Reads require both an enabled switch and an active usage tab; mounting, staying on another tab, or being switched off sends no query. Turning it off or leaving the tab hides values immediately and invalidates in-flight responses. Returning to an enabled tab starts a fresh query, and manual Refresh remains available while enabled and active.
+
+The page shows only the OpenCode Go plan-window card and the DeepSeek account-wallet card. Its content is capped at 720px on wide screens and naturally fills 100% of narrower containers; rolling, weekly, and monthly windows stack vertically in that order. Reset times use `yyyy年MM月dd日 HH:mm:ss` in Asia/Shanghai (UTC+8), with the original ISO value preserved in the tooltip. When a provider's latest read fails, its previous values and the new safe error appear together until a later success clears the error. Unconfigured providers say so. Through the official `settings.notice` `openSettings` bridge, OpenCode opens `models` and a DeepSeek account opens `account`; if navigation is unavailable, only configuration guidance is shown. Role-related or configured providers stay in the main list; only unused, unconfigured providers get individual collapsible Connectable sections whose summaries still say Not configured.
+
+The Host exposes a read-only `rolegroupUsage/read` (Typert child fiber) only to owner callers, checking the call principal inside the method; it registers no non-owner policy or HTTP route and never changes role routes, drafts, bindings, or fallback chains. Results contain only `opencode-go` and `deepseek-account`, discriminated as `usage-windows`, `wallets`, `unconfigured`, `unsupported`, or `error`; Qwen and `deepseek-official` produce no entry.
+
+Each OpenCode Go read locates `apiKeyEnv` in the `opencode-go` settings profile; when absent, only the documented `OPENCODE_API_KEY` default is used through the credentials service, and a missing explicit reference never falls back to that default. The Host calls the fixed `GET https://opencode.ai/inference/go/v1/usage` with a Host-side Bearer header, `redirect:'error'`, and an AbortController timeout; missing percentages or reset times remain unknown, never 0 or fabricated times. DeepSeek only reuses `deepseek-account`'s `getBalance`. The Remote preserves original amount strings per recharge/bonus wallet and currency; the page rounds to two decimal places with string arithmetic, and the full original value remains in the amount's tooltip. These are account funds, not token quota, and the integration never signs in, out, or tops up. Missing configuration or credentials returns `unconfigured` without external queries. One provider's failure leaves the other's success intact; errors carry only fixed codes and safe messages, and credentials, masked previews, or paths never enter results or logs. OpenCode's live response and 401/403/429 semantics and DeepSeek's live multi-currency balances remain UNVERIFIED until a separate authorized read-only probe.
+
 ### Usage statistics
 
-The Role Routing page has two segmented tabs: Role configuration and Usage statistics. The statistics page shows four totals: calls, true failures, active roles, and latest delegation. Two-line role rows are sorted by call count and include the model chip, true failures, historical fallback count, latest use, and a proportional bar. Separate sections list failures and noise (true failures by code/role, user cancellation, nested delegation rejection, unknown tools, and uncoded failures; only true failures enter the overview) and effective route distribution (primary, fallback, unknown, and per-route details).
+The Role Routing page has three segmented tabs: Role configuration, Usage statistics, and Usage and balances. The statistics page shows four totals: calls, true failures, active roles, and latest delegation. Two-line role rows are sorted by call count and include the model chip, true failures, historical fallback count, latest use, and a proportional bar. Separate sections list failures and noise (true failures by code/role, user cancellation, nested delegation rejection, unknown tools, and uncoded failures; only true failures enter the overview) and effective route distribution (primary, fallback, unknown, and per-route details).
 
 Entering the statistics tab reads once, a configuration save triggers another read, and Refresh reads on demand. Channel-unavailable, permission-denied, and read-failure states have distinct notices without affecting configuration editing or saving. Roles removed from the current configuration keep their history and appear greyed out as “Removed”.
 
