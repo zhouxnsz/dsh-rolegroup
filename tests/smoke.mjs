@@ -397,7 +397,7 @@ ok('buildInstanceConfig: reasoningEffort 透传 + allowedAgentPresets 单元素�
   const { roles } = mergeRoles({ roles: { coder: { reasoningEffort: 'high' } } })
   const coder = roles.find((r) => r.toolName === 'coder')
   const config = buildInstanceConfig(coder, 'rolegroup-coder')
-  assert.deepEqual(config.agentOptions, { provider: 'kimi-coding', model: 'k3.1-pro', reasoningEffort: 'high' })
+  assert.deepEqual(config.agentOptions, { provider: 'kimi-coding', model: 'k3.2-flash', reasoningEffort: 'high' })
   assert.deepEqual(config.agentPreset, 'rolegroup-coder')
   assert.deepEqual(config.allowedAgentPresets, ['rolegroup-coder'])
 })
@@ -432,12 +432,12 @@ ok('roleAnnouncement: 零角色 + 降级只输出在册状态与排障入口；�
   assert.equal(roleAnnouncement([], {}), '')
 })
 
-ok('roles: 内置表精确 7 人，scribe 已删除且 coder 路由/备用链不变', () => {
+ok('roles: 内置表精确 7 人，scribe 已删除且 coder 路由/备用链精确锁定', () => {
   assert.deepEqual(Object.keys(DEFAULT_ROLES), BUILTIN_ROLE_NAMES)
   assert.equal(Object.keys(DEFAULT_ROLES).length, 7)
   assert.equal(Object.hasOwn(DEFAULT_ROLES, 'scribe'), false)
   assert.equal(DEFAULT_ROLES.coder.provider, 'kimi-coding')
-  assert.equal(DEFAULT_ROLES.coder.model, 'k3.1-pro')
+  assert.equal(DEFAULT_ROLES.coder.model, 'k3.2-flash')
   assert.deepEqual(DEFAULT_ROLES.coder.fallbackModels, [
     'deepseek-account/deepseek-flash',
     'deepseek-official/deepseek-flash',
@@ -2063,7 +2063,7 @@ ok('doctor: auditRoles 内置角色缺席快照 → missingDefaults 提示级 �
   const providers = ['qwen-token-plan-cn', 'kimi-coding', 'deepseek-official', 'example-provider']
   const modelsByProvider = {
     'qwen-token-plan-cn': ['qwen4-max', 'qwen3.8-max', 'qwen3.8-flash'],
-    'kimi-coding': ['k3', 'k3.1-pro'],
+    'kimi-coding': ['k3', 'k3.1-pro', 'k3.2-flash'],
     'deepseek-official': ['deepseek-flash'],
     "example-provider": ['example-model'],
   }
@@ -3518,7 +3518,7 @@ await okAsync('compose pruned 闸门：终验进行中到达的表变更只记�
   const gate = new Promise((resolve) => { release = resolve })
   const modelsByProvider = {
     'qwen-token-plan-cn': ['qwen4-max', 'qwen3.8-flash'],
-    'kimi-coding': ['k3.1-pro'],
+    'kimi-coding': ['k3.1-pro', 'k3.2-flash'],
     'deepseek-official': ['deepseek-flash', 'deepseek-v4-pro'],
     'deepseek-account': ['deepseek-flash'],
   }
@@ -7639,6 +7639,7 @@ await okAsync('controller: 推理档位按模型目录校验——非法值标�
         models: [
           { id: 'k3', name: 'K3', reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }, { id: 'max', name: 'Max' }], defaultEffort: 'high' } },
           { id: 'k3.1-pro', name: 'K3.1 Pro', reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }, { id: 'max', name: 'Max' }], defaultEffort: 'high' } },
+          { id: 'k3.2-flash', name: 'K3.2 Flash', reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }, { id: 'max', name: 'Max' }], defaultEffort: 'high' } },
           { id: 'k3-256k', name: 'K3-256K', reasoning: { efforts: [{ id: 'high', name: 'High' }] } },
           { id: 'kimi-for-coding', name: 'Kimi For Coding' },
         ],
@@ -8089,7 +8090,7 @@ await okAsync('docs: ADVANCED 锁 Team/备用链用户语义，当前文档删�
   const preamble = changelog.slice(0, firstVersion)
   assert.doesNotMatch(preamble, /0\.7\.0|dist-tags|npm[^\n]*latest/i, 'CHANGELOG 顶部不得保留内部里程碑史或动态 npm 注记')
   const versionHeadings = [...changelog.matchAll(/^## \[[^\]]+\].*$/gm)].map((match) => match[0])
-  assert.deepEqual(versionHeadings.slice(0, 2), ['## [0.20.0] — 2026-12-28', '## [0.19.0] — 2026-12-22'],
+  assert.deepEqual(versionHeadings.slice(0, 2), ['## [0.21.0] — 2026-12-28', '## [0.20.0] — 2026-12-28'],
     'CHANGELOG 前两个版本块必须依次是最新与上一个 release')
 
   const changelogBlock = (version) => {
@@ -10703,7 +10704,7 @@ await okAsync('stats T1b/AC-14/16/21：provisional→备用路由、共享 liste
     listener(statsExec('coder'), statsSuccess())
     const provisional = await statsCommand.handler({ rawInput: 'stats' })
     assert.equal(provisional.kind, 'success', provisional.text)
-    assert.ok(provisional.text.includes('主 kimi-coding/k3.1-pro'), provisional.text)
+    assert.ok(provisional.text.includes('主 kimi-coding/k3.2-flash'), provisional.text)
     const provisionalRoute = provisional.text.split('\n').find((line) => line.includes('路由分布'))
 
     const report = await waitForReport(reportPathOf(tmp))
@@ -10712,14 +10713,14 @@ await okAsync('stats T1b/AC-14/16/21：provisional→备用路由、共享 liste
     const reportCoder = report.registered.find((role) => role.toolName === 'coder')
     assert.equal(reportCoder.provider, 'deepseek-account')
     assert.equal(reportCoder.model, 'deepseek-flash')
-    assert.equal(reportCoder.primary, 'kimi-coding/k3.1-pro')
+    assert.equal(reportCoder.primary, 'kimi-coding/k3.2-flash')
     assert.equal(reportCoder.degraded, true)
 
     listener(statsExec('coder'), statsSuccess())
     const finalized = await statsCommand.handler({ rawInput: 'stats' })
     assert.equal(finalized.kind, 'success', finalized.text)
     assert.ok(finalized.text.includes('coder：2 次'), finalized.text)
-    assert.ok(finalized.text.includes('备用 deepseek-account/deepseek-flash（主 kimi-coding/k3.1-pro）'), finalized.text)
+    assert.ok(finalized.text.includes('备用 deepseek-account/deepseek-flash（主 kimi-coding/k3.2-flash）'), finalized.text)
     const finalizedRoute = finalized.text.split('\n').find((line) => line.includes('路由分布'))
     console.log(`    路由集成 provisional: ${provisionalRoute}`)
     console.log(`    路由集成 finalized: ${finalizedRoute}`)
@@ -10768,7 +10769,7 @@ await okAsync('stats T1b/AC-15：compose finalize 未完成时归 unknown/reconf
 
     release = presets.holdList()
     entry.setEnabled(true)
-    entry.setRoles([{ toolName: 'coder', provider: 'kimi-coding', model: 'k3.1-pro' }])
+    entry.setRoles([{ toolName: 'coder', provider: 'kimi-coding', model: 'k3.2-flash' }])
     for (const call of fake.calls.on.filter((item) => item.event === 'loader/volatile-update')) call.cb()
     timers.advance(300)
     await waitForCond(() => presets.calls.filter((call) => call[0] === 'list').length >= 2, 'compose 已进入被保持的 finalize')
@@ -10783,7 +10784,7 @@ await okAsync('stats T1b/AC-15：compose finalize 未完成时归 unknown/reconf
     await readReportWhen(tmp, (report) => report.configSource !== null)
     listener(statsExec('coder'), statsSuccess())
     const after = await statsCommand.handler({ rawInput: 'stats' })
-    assert.ok(after.text.includes('主 kimi-coding/k3.1-pro ×2'), after.text)
+    assert.ok(after.text.includes('主 kimi-coding/k3.2-flash ×2'), after.text)
     assert.equal(fake.calls.on.filter((call) => call.event === 'tools/result').length, 1)
     await Promise.all(fake.calls.effectCleanups.filter((fn) => typeof fn === 'function').map((fn) => fn()))
   } finally {

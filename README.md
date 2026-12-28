@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/dsh-rolegroup"><img src="https://img.shields.io/badge/version-0.20.0-4D6BFE" alt="version 0.20.0"></a>
+  <a href="https://www.npmjs.com/package/dsh-rolegroup"><img src="https://img.shields.io/badge/version-0.21.0-4D6BFE" alt="version 0.21.0"></a>
   <a href="https://www.npmjs.com/package/dsh-rolegroup"><img src="https://img.shields.io/npm/dm/dsh-rolegroup?label=downloads" alt="npm downloads"></a>
   <a href="LICENSE"><img src="https://img.shields.io/npm/l/dsh-rolegroup" alt="MIT"></a>
   <img src="https://img.shields.io/badge/dsh-%E2%89%A50.4.0--rc.1-4D6BFE" alt="dsh >= 0.4.0-rc.1">
@@ -20,7 +20,7 @@
 
 > 社区维护的 DeepSeek Harness（dsh）插件，不是 DeepSeek 官方产品。
 >
-> 本文描述 **0.20.0**。要求 dsh **≥ 0.4.0-rc.1**（实测 0.4.0-rc.1）。
+> 本文描述 **0.21.0**。要求 dsh **≥ 0.4.0-rc.1**（实测 0.4.0-rc.1）。
 
 ## 目录
 
@@ -90,7 +90,7 @@ dsh --profile web --dump-config | grep -A1 dsh-rolegroup   # 应出现 - id: dsh
 |---|---|---|
 | `analyst` | Qwen4 Max | 需求澄清、路径分类、方案评审（做不做/怎么做）、架构决策 |
 | `planner` | Kimi K3.1 Pro | 计划设计：文件结构、任务拆分、接口契约、计划文档落笔 |
-| `coder` | Kimi K3.1 Pro | 编码执行，以及文档回填、报告、spec 维护：代码/测试按计划/规格路径执行，纯文档以简报为规格 |
+| `coder` | Kimi K3.2 Flash | 编码执行，以及文档回填、报告、spec 维护：代码/测试按计划/规格路径执行，纯文档以简报为规格 |
 | `reviewer` | Qwen3.8 Flash | 收口审查：逐项核对验收标准与证据（做没做到） |
 | `scout` | DeepSeek V4.1 Flash | 探索定位、批量搜索（返回 `文件:行号` 证据） |
 | `vision` | Qwen3.8 Flash | 看图：图片分析、UI 评审、原型识别、OCR（**要求绑定模型支持图片输入**） |

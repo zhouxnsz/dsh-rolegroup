@@ -6,7 +6,7 @@ This page lists the officially recommended model for each role.
 |---|---|
 | `analyst` | `qwen4-max` |
 | `planner` | `k3.1-pro` |
-| `coder` | `k3.1-pro` |
+| `coder` | `k3.2-flash` |
 | `reviewer` | `qwen3.8-flash` |
 | `scout` | `deepseek-flash` |
 | `vision` | `qwen3.8-flash` |

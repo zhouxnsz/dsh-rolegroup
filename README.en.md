@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/dsh-rolegroup"><img src="https://img.shields.io/badge/version-0.20.0-4D6BFE" alt="version 0.20.0"></a>
+  <a href="https://www.npmjs.com/package/dsh-rolegroup"><img src="https://img.shields.io/badge/version-0.21.0-4D6BFE" alt="version 0.21.0"></a>
   <a href="https://www.npmjs.com/package/dsh-rolegroup"><img src="https://img.shields.io/npm/dm/dsh-rolegroup?label=downloads" alt="npm downloads"></a>
   <a href="LICENSE"><img src="https://img.shields.io/npm/l/dsh-rolegroup" alt="MIT"></a>
   <img src="https://img.shields.io/badge/dsh-%E2%89%A50.4.0--rc.1-4D6BFE" alt="dsh >= 0.4.0-rc.1">
@@ -20,7 +20,7 @@
 
 > A community-maintained DeepSeek Harness (dsh) plugin, not an official DeepSeek product.
 >
-> This README describes **0.20.0**. Requires dsh **≥ 0.4.0-rc.1** (verified on 0.4.0-rc.1).
+> This README describes **0.21.0**. Requires dsh **≥ 0.4.0-rc.1** (verified on 0.4.0-rc.1).
 
 ## Contents
 
@@ -90,7 +90,7 @@ With no override, the plugin registers these seven roles. The table names models
 |---|---|---|
 | `analyst` | Qwen4 Max | Requirement clarification, path classification, plan review (do it / how), architecture decisions |
 | `planner` | Kimi K3.1 Pro | Plan design: file layout, task breakdown, interface contracts, writing the plan document |
-| `coder` | Kimi K3.1 Pro | Implementation plus documentation backfill, reports, and spec maintenance: code/tests follow a plan/spec path; documentation-only work uses the brief as its spec |
+| `coder` | Kimi K3.2 Flash | Implementation plus documentation backfill, reports, and spec maintenance: code/tests follow a plan/spec path; documentation-only work uses the brief as its spec |
 | `reviewer` | Qwen3.8 Flash | Closing review: check acceptance criteria against evidence (was it actually done) |
 | `scout` | DeepSeek V4.1 Flash | Exploration and bulk search (returns `file:line` evidence) |
 | `vision` | Qwen3.8 Flash | Vision: image analysis, UI review, prototype reading, OCR (**the bound model must accept images**) |

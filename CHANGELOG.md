@@ -3,6 +3,21 @@
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 版本纪律见 `AGENTS.md`「提交与发布」。
 
+## [0.21.0] — 2026-12-28
+
+### Changed
+
+- 内置 `coder` 的推荐路由从 `kimi-coding/k3.1-pro` 改为 `kimi-coding/k3.2-flash`。`planner` 仍推荐 k3.1-pro，coder 的 DeepSeek 三级备用链不变。已有显式面板覆盖不会被自动改写；零覆盖或「恢复官方推荐」后使用新默认值。
+
+### 验证
+
+- 当前部署的 pi-ai 1.12.0 同时收录 k3.1-pro 与 k3.2-flash，两者都声明文本/图片输入、推理与 1,048,576 上下文。此次是按用户指定调整推荐，没有做两模型的对比评测。
+- `npm test` 390 passed；coder 默认值断言先在旧实现上以 k3.1-pro / k3.2-flash 的实际差异验红。`npm run build:client` 已重建产物，`git diff --check` 通过。
+
+The built-in coder recommendation is now `kimi-coding/k3.2-flash`; planner remains on k3.1-pro and coder's fallback chain is unchanged. Existing explicit panel overrides are not rewritten, while zero overrides and "Restore official defaults" use the new value. Both model IDs exist in the installed pi-ai 1.12.0 catalog; no comparative quality evaluation is claimed. Verification: 390 passing tests, a rebuilt client bundle, and a clean diff check.
+
+---
+
 ## [0.20.0] — 2026-12-28
 
 ### Breaking
