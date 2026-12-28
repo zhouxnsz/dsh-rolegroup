@@ -3,6 +3,25 @@
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 版本纪律见 `AGENTS.md`「提交与发布」。
 
+## [0.20.0] — 2026-12-28
+
+### Breaking
+
+- 最低 dsh 从 `0.3.0-rc.1` 提升到 `0.4.0-rc.1`。`src/client/index.js` 的三处关联服务键改用 0.4 的冒号形式；dsh 0.3 随附的 Cordis 4.2 仍按点号组织关联服务，本版本不保留双形态分支。0.3.x 请保留 dsh-rolegroup 0.19.x。
+
+### Changed
+
+- 模型目录的 `inject` 改为 `remote:models`，统计与额度的 `ctx.get()` 分别改为 `remote:rolegroupStats`、`remote:rolegroupUsage`。业务调用仍走 `ctx.remote.models.catalog()` 属性访问；角色表、备用链、Agent Preset 和保存语义不变。
+
+### 验证
+
+- 在本机 dsh 0.4.0-rc.1 部署树上 `npm test` 390 passed；新增契约先在旧实现上以 `remote.models` / `remote:models` 的实际差异验红。版本边界断言精确拒绝 0.3.x 与 0.4.0-alpha.3，接受 0.4.0-rc.1。
+- `npm run build:client` 已重建 `lib/client.js`，`git diff --check` 通过。0.20.0 的真实设置页、统计读取与额度实网查询需随重启后复验，不把离线全绿写成这些通道已经实测。
+
+The minimum DSH version is now `0.4.0-rc.1`; DSH 0.3.x users should stay on 0.19.x. The Client now uses colon-form associated-service keys for model catalogs, role statistics, and usage balances, while `ctx.remote.models.catalog()` property access and all role/preset behavior remain unchanged. Verification: 390 passing tests on DSH 0.4.0-rc.1, a rebuilt client bundle, and a clean diff check. Live panel, statistics reads, and provider balance queries still require post-restart verification.
+
+---
+
 ## [0.19.0] — 2026-12-22
 
 ### Added

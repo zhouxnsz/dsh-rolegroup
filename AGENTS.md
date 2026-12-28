@@ -8,7 +8,7 @@
 
 dsh 的**角色化委派插件**：角色 = 名字 + 绑定模型 + persona；每个角色 = 一个宿主
 `dsh-tool-subagent` 实例 + 一个**自动生成的 Agent Preset**（persona 住在后者），**角色名即工具名**。
-**要求 dsh ≥ 0.3.0-rc.1**（模型目录走 `remote.models.catalog()` 等上游面按该线对齐；persona 自 0.2.1 起由 Agent Preset 承载是另一项历史约束）。定位与用法见 [README](./README.md) §1。
+**要求 dsh ≥ 0.4.0-rc.1**（关联服务键用 `remote:<namespace>`，属性访问仍走 `ctx.remote.<namespace>`；persona 自 0.2.1 起由 Agent Preset 承载是另一项历史约束）。定位与用法见 [README](./README.md) §1。
 
 ## 架构地图
 
@@ -51,7 +51,7 @@ dsh 的**角色化委派插件**：角色 = 名字 + 绑定模型 + persona；�
 | **不注册 MCP server、不批量注入工具** | 会把工具列表、权限面、prompt 预算一起撑大；角色工具已 7 个；继续增长时应考虑「单工具 + 角色目录」（backlog） |
 | **不写项目级状态目录**（`.rolegroup/` 之类） | 我们是路由层，不是运行时状态机 |
 | **不接管主会话的 Agent Preset** | 显式 preset 是**替换**父组合（见坑清单）；接管等于替用户选模式 |
-| **不为旧 dsh 线保留双形态分支** | 当前只支持 ≥0.3.0-rc.1：旧线 fail-loud，而不是半残运行 |
+| **不为旧 dsh 线保留双形态分支** | 当前只支持 ≥0.4.0-rc.1：旧线 fail-loud，而不是半残运行 |
 | **不用工具面白名单表达权限边界** | 见「贡献 · 权限相关」：只读用会话级 permission preset |
 
 对照：`oh-my-deepseekharness`（omd）走的是相反的「大而全」路线（33 角色卡 + 58 MCP 工具 + HUD +
@@ -117,7 +117,7 @@ graph/team 运行时）。它有值得学的点（**能力矩阵进系统提示*
   index.js 经动态 import 取 NavGlyph 并 catch 兜底，node 测试不加载该模块。
 - **`engines.dsh` 的 semver 坑**：`>=0.3.0` **不包含** `0.3.0-rc.1`（prerelease 被排除）。插件市场/
   插件管理器按 `engines.dsh` 判兼容，写错会让插件卡片直接显示「异常」并跳过 meta（连图标都不读）。
-  当前范围是 `>=0.3.0-rc.1`。
+  当前范围是 `>=0.4.0-rc.1`。
 - **内置链便宜档优先**：`deepseek-flash` → `deepseek-v4-pro`，v4-pro 只在 flash 不可用时兜底（额度价值判断：
   v4-pro 在 coding 榜排名低于 flash，且无专属订阅，不作为默认第一兜底）。
 - **备用链只能指向 dsh 自带的两个 DeepSeek provider**：`deepseek-account`（账号登录，**链首**）与

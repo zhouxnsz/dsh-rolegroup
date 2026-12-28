@@ -11,16 +11,16 @@
 </p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/dsh-rolegroup"><img src="https://img.shields.io/badge/version-0.19.0-4D6BFE" alt="version 0.19.0"></a>
+  <a href="https://www.npmjs.com/package/dsh-rolegroup"><img src="https://img.shields.io/badge/version-0.20.0-4D6BFE" alt="version 0.20.0"></a>
   <a href="https://www.npmjs.com/package/dsh-rolegroup"><img src="https://img.shields.io/npm/dm/dsh-rolegroup?label=downloads" alt="npm downloads"></a>
   <a href="LICENSE"><img src="https://img.shields.io/npm/l/dsh-rolegroup" alt="MIT"></a>
-  <img src="https://img.shields.io/badge/dsh-%E2%89%A50.3.0--rc.1-4D6BFE" alt="dsh >= 0.3.0-rc.1">
+  <img src="https://img.shields.io/badge/dsh-%E2%89%A50.4.0--rc.1-4D6BFE" alt="dsh >= 0.4.0-rc.1">
   <img src="https://img.shields.io/badge/roles-7-0f766e" alt="7 roles">
 </p>
 
 > A community-maintained DeepSeek Harness (dsh) plugin, not an official DeepSeek product.
 >
-> This README describes **0.19.0**. Requires dsh **≥ 0.3.0-rc.1** (verified on 0.3.0-rc.1).
+> This README describes **0.20.0**. Requires dsh **≥ 0.4.0-rc.1** (verified on 0.4.0-rc.1).
 
 ## Contents
 
@@ -46,7 +46,8 @@ dsh-rolegroup is a quick way to put "which model should handle which kind of wor
 
 ## 2. Quick start
 
-Requires dsh ≥ 0.3.0-rc.1; the commands below use the `web` profile.
+Requires dsh ≥ 0.4.0-rc.1; the commands below use the `web` profile.
+Starting with 0.20.0, Client associated-service keys use DSH 0.4's colon form; stay on 0.19.x for DSH 0.3.x.
 
 ```sh
 dsh plugin --profile web add dsh-rolegroup

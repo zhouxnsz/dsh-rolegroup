@@ -33,8 +33,9 @@ const CATALOG_REMOTE_EVENTS = Object.freeze([
 const CATALOG_RESET_EVENT = 'connection/reset'
 
 // inject 是**服务名**（cordis fiber 级）——包名图边在 package.json 的 `dsh.client.inject` 里，两者语义不同。
-// remote.models 供 controller 拉取模型目录；configForms 是 0.1.7 的 settings 客户端基线服务。
-export const inject = ['slots', 'locale', 'remote', 'remote.models', 'configForms']
+// remote:models 是 dsh 0.4 的关联服务键；业务调用仍走 ctx.remote.models 属性访问。
+// configForms 是 0.1.7 的 settings 客户端基线服务。
+export const inject = ['slots', 'locale', 'remote', 'remote:models', 'configForms']
 
 /** 正式统计 Remote 的独立 effect；mount 失败只写 stats 状态，不在 mount 后自动读取。 */
 export function installStatsClient(ctx, controller) {
@@ -59,9 +60,9 @@ export function installStatsClient(ctx, controller) {
         await disposeMount?.()
         return
       }
-      // cordis 点路径是 required-service 依赖：静态 inject 自己 mount 的命名空间会自等。
-      // 永久使用文档化 API ctx.get('remote.<ns>')，不要退回 ctx.remote[ns] 白名单访问。
-      controller.setStatsChannel(() => ctx.get('remote.rolegroupStats')?.read())
+      // cordis 关联服务键是 required-service 依赖：静态 inject 自己 mount 的命名空间会自等。
+      // 永久使用文档化 API ctx.get('remote:<ns>')，不要退回 ctx.remote[ns] 白名单访问。
+      controller.setStatsChannel(() => ctx.get('remote:rolegroupStats')?.read())
     } catch (error) {
       if (!cancelled) unavailable(error, 'mount-failed')
     }
@@ -126,7 +127,7 @@ export function resolveUsageClientMetadata(ctx, now = new Date()) {
 }
 
 /**
- * 独立 usage Remote mount effect：复用共享 contribution，仅从 ctx.get('remote.rolegroupUsage') 取只读面。
+ * 独立 usage Remote mount effect：复用共享 contribution，仅从 ctx.get('remote:rolegroupUsage') 取只读面。
  * mount 成功本身绝不 read（即使 controller 已 enabled&&active）；调用方必须手动刷新才查询。
  * 失败/cleanup 均不拖垮 stats、目录事件、设置 section 或常驻手动刷新。
  */
@@ -153,7 +154,7 @@ export function installUsageClient(ctx, controller, options = {}) {
           return { ok: false, error: { code: 'metadata-unavailable', message: 'usage client metadata unavailable' } }
         }
         let remote
-        try { remote = ctx.get?.('remote.rolegroupUsage') } catch { remote = undefined }
+        try { remote = ctx.get?.('remote:rolegroupUsage') } catch { remote = undefined }
         if (remote === undefined || remote === null || typeof remote.read !== 'function') {
           return { ok: false, error: { code: 'channel-unavailable', message: 'usage channel unavailable' } }
         }

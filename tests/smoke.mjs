@@ -4492,8 +4492,8 @@ await okAsync('build-client: node 侧模拟 __ModuleLoader__ 消费产物——f
   const srcMod = await import(new URL('../src/client/index.js', import.meta.url))
   assert.ok(Array.isArray(exported.inject), 'exports.inject 须为数组')
   assert.deepEqual(exported.inject, srcMod.inject, '产物 inject 须与 src/client/index.js 声明一致')
-  assert.deepEqual(exported.inject, ['slots', 'locale', 'remote', 'remote.models', 'configForms'],
-    '0.3.0 的 5 元素：模型目录服务为 remote.models，settingsScope 已被 configForms 取代')
+  assert.deepEqual(exported.inject, ['slots', 'locale', 'remote', 'remote:models', 'configForms'],
+    '0.20.0 的 5 元素：模型目录关联服务键为 remote:models，属性访问仍是 remote.models')
 })
 
 // --- 「配置文件」查看器：host 侧快照纯函数 + 只读路由 ---
@@ -7792,8 +7792,8 @@ ok('controller: 零浏览器依赖——controller.js 全文无 document/window/
 await okAsync('client-index: 槽位注册参数与 v0.4 契约一致——5 元素 inject / settings.section / id / whileServed 门控（v0.4/AC-17、AC-18）', async () => {
   const src = readFileSync(fileURLToPath(new URL('../src/client/index.js', import.meta.url)), 'utf8')
   const srcMod = await import(new URL('../src/client/index.js', import.meta.url))
-  assert.deepEqual(srcMod.inject, ['slots', 'locale', 'remote', 'remote.models', 'configForms'],
-    'inject 服务清单须为 0.3.0 的 5 元素：模型目录服务为 remote.models，settingsScope 已被 configForms 取代')
+  assert.deepEqual(srcMod.inject, ['slots', 'locale', 'remote', 'remote:models', 'configForms'],
+    'inject 服务清单须为 0.20.0 的 5 元素：关联服务键为 remote:models，属性访问仍是 remote.models')
   for (const needle of [
     "ctx.locale.register('rolegroup', { zh, en })",
     "'dsh-rolegroup: dictionaries'",
@@ -8089,7 +8089,7 @@ await okAsync('docs: ADVANCED 锁 Team/备用链用户语义，当前文档删�
   const preamble = changelog.slice(0, firstVersion)
   assert.doesNotMatch(preamble, /0\.7\.0|dist-tags|npm[^\n]*latest/i, 'CHANGELOG 顶部不得保留内部里程碑史或动态 npm 注记')
   const versionHeadings = [...changelog.matchAll(/^## \[[^\]]+\].*$/gm)].map((match) => match[0])
-  assert.deepEqual(versionHeadings.slice(0, 2), ['## [0.19.0] — 2026-12-22', '## [0.18.0] — 2026-12-16'],
+  assert.deepEqual(versionHeadings.slice(0, 2), ['## [0.20.0] — 2026-12-28', '## [0.19.0] — 2026-12-22'],
     'CHANGELOG 前两个版本块必须依次是最新与上一个 release')
 
   const changelogBlock = (version) => {
@@ -8389,7 +8389,9 @@ await okAsync('client-bundle: 重建产物仍满足 wrapper 形状且内联 v0.4
   assert.ok(/name:\s*["']settings\.section["']/.test(bundle), '产物须内联 settings.section 槽位名')
   assert.ok(bundle.includes('whileServed'), '产物须含 configForms.whileServed 门控')
   assert.ok(bundle.includes('configForms'), '产物须含 configForms 服务用法')
-  assert.ok(bundle.includes('remote.models'), '产物须含 5 元素 inject 清单（remote.models）')
+  assert.ok(bundle.includes('remote:models'), '产物须含 5 元素 inject 清单（remote:models）')
+  assert.equal(/["']remote\.(?:models|rolegroupStats|rolegroupUsage)["']/.test(bundle), false,
+    '产物不得残留旧点号关联服务键；ctx.remote.models 属性访问不在此列')
   assert.ok(/this\.ctx\.remote\.models\.catalog\s*\(/.test(bundle), '产物须调用 remote.models.catalog()')
   assert.equal(/this\.ctx\.remote\.session\.modelCatalog\s*\(/.test(bundle), false,
     '产物不得保留 remote.session.modelCatalog() 可执行调用')
@@ -9876,7 +9878,7 @@ await okAsync('client-index: 同 scope 两轮 apply/cleanup 后 listener=0，dis
         configForms: { get: () => scope, whileServed: () => () => {} },
         slots: { inject: () => () => {}, register: () => () => {} },
         remote: { $mount: async () => () => {}, models: { catalog: async () => ({ ok: true, value: { groups: [], failures: [] } }) } },
-        get: (name) => name === 'remote.rolegroupStats' ? {
+        get: (name) => name === 'remote:rolegroupStats' ? {
           read: async () => { reads += 1; return { ok: true, value: { version: 1, statsEpoch: `round-${round}`, roles: [], effectiveRoutes: [] } } },
         } : undefined,
       }
@@ -10156,16 +10158,16 @@ function satisfiesLowerBound(range, version) {
 
 await okAsync('engines.dsh 必须覆盖当前部署树版本（含 prerelease 语义；v0.7/AC-11）', async () => {
   const pkg = JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8'))
-  assert.equal(pkg.engines?.dsh, '>=0.3.0-rc.1', '最低 dsh 必须精确锁定为 >=0.3.0-rc.1')
-  const boundaryVersions = ['0.2.2', '0.2.3-alpha.4', '0.3.0-alpha.1', '0.3.0-rc.1']
+  assert.equal(pkg.engines?.dsh, '>=0.4.0-rc.1', '0.20.0 起最低 dsh 必须精确锁定为 >=0.4.0-rc.1')
+  const boundaryVersions = ['0.3.0-rc.1', '0.3.0-rc.4', '0.3.0', '0.4.0-alpha.3', '0.4.0-rc.1']
   const boundaryResults = Object.fromEntries(boundaryVersions.map((version) => [
     version, satisfiesLowerBound(pkg.engines.dsh, version),
   ]))
   console.log(`    engines.dsh=${pkg.engines.dsh} 边界: ${JSON.stringify(boundaryResults)}`)
-  for (const version of ['0.2.2', '0.2.3-alpha.4', '0.3.0-alpha.1']) {
+  for (const version of ['0.3.0-rc.1', '0.3.0-rc.4', '0.3.0', '0.4.0-alpha.3']) {
     assert.equal(boundaryResults[version], false, `${version} 不得满足 ${pkg.engines.dsh}`)
   }
-  assert.equal(boundaryResults['0.3.0-rc.1'], true, `0.3.0-rc.1 必须满足 ${pkg.engines.dsh}`)
+  assert.equal(boundaryResults['0.4.0-rc.1'], true, `0.4.0-rc.1 必须满足 ${pkg.engines.dsh}`)
   let deployed
   try {
     deployed = execFileSync('dsh', ['--version'], { encoding: 'utf8' }).trim()
@@ -10183,11 +10185,11 @@ await okAsync('engines.dsh 必须覆盖当前部署树版本（含 prerelease �
     `engines.dsh=${pkg.engines?.dsh} 不覆盖当前部署版本 ${deployed}——`
     + '插件市场/管理器按它判兼容，写错会让插件卡片显示「异常」并跳过 meta',
   )
-  // prerelease 部署时，下界必须显式含 prerelease 标识：`>=0.3.0` 满足不了 `0.3.0-rc.1`
+  // prerelease 部署时，下界必须显式含 prerelease 标识：`>=0.4.0` 满足不了 `0.4.0-rc.1`
   if (deployed.includes('-')) {
     assert.ok(
       /-/.test(String(pkg.engines.dsh).replace(/^>=/, '')),
-      `部署版本是 prerelease（${deployed}），engines.dsh 下界也必须写成 prerelease（如 >=0.3.0-rc.1），`
+      `部署版本是 prerelease（${deployed}），engines.dsh 下界也必须写成 prerelease（如 >=0.4.0-rc.1），`
       + '否则 semver 规则下永远不满足',
     )
   }
@@ -11213,14 +11215,14 @@ await okAsync('stats T2/AC-27：正式 client mount，失败不拖垮 section/�
   let reads = 0
   let mounted
   let mountDisposed = false
-  // 永久访问模式：ctx.get('remote.rolegroupStats')；不得退回 ctx.remote[ns]。
+  // 永久访问模式：ctx.get('remote:rolegroupStats')；不得退回 ctx.remote[ns]。
   const namespace = { read: async () => { reads += 1; return { ok: true, value: realPayload } } }
   const controller = new RolegroupCardController(makeScope(), {})
   const cleanup = clientModule.installStatsClient({
     remote: {
       $mount: async (contribution) => { mounted = contribution; return () => { mountDisposed = true } },
     },
-    get: (name) => (name === 'remote.rolegroupStats' ? namespace : undefined),
+    get: (name) => (name === 'remote:rolegroupStats' ? namespace : undefined),
   }, controller)
   await flushMicrotasks()
   assert.equal(reads, 0, 'mount 后不自动读；进入统计 tab 才读')
@@ -12452,14 +12454,14 @@ await contractCase('usage 4.1f：真实 Client $mount 同时挂 stats/usage—�
     try {
       disposers.push(await ctx.get('remote').$mount(createStatsRemoteContribution()))
       disposers.push(await ctx.get('remote').$mount(usageContract.createUsageRemoteContribution()))
-      assert.equal(typeof ctx.get('remote.rolegroupUsage')?.read, 'function',
+      assert.equal(typeof ctx.get('remote:rolegroupUsage')?.read, 'function',
         '真实 Client 必须安装 rolegroupUsage.read，而不是只通过 fake mount')
-      assert.equal(typeof ctx.get('remote.rolegroupStats')?.read, 'function', 'stats mount 不得被 usage 挤掉')
+      assert.equal(typeof ctx.get('remote:rolegroupStats')?.read, 'function', 'stats mount 不得被 usage 挤掉')
     } finally {
       for (const dispose of disposers.reverse()) await dispose()
     }
-    assert.equal(ctx.get('remote.rolegroupUsage'), undefined, 'cleanup 后 usage namespace 必须回收')
-    assert.equal(ctx.get('remote.rolegroupStats'), undefined, 'cleanup 后 stats namespace 必须回收')
+    assert.equal(ctx.get('remote:rolegroupUsage'), undefined, 'cleanup 后 usage namespace 必须回收')
+    assert.equal(ctx.get('remote:rolegroupStats'), undefined, 'cleanup 后 stats namespace 必须回收')
   } finally {
     await ctx.fiber.dispose()
   }
@@ -13693,7 +13695,7 @@ function makeUsageClientCtx({
     locale: { getSnapshot: () => ({ active: localeActive }) },
     get(name) {
       calls.get.push(name)
-      if (name === 'remote.rolegroupUsage') return remoteUsageService
+      if (name === 'remote:rolegroupUsage') return remoteUsageService
       if (name === 'accountUi') return accountUi
       if (name === 'modules') return ctxModules
       return undefined
@@ -13899,7 +13901,7 @@ await contractCase('client-index 5.2c：mount 缺失/失败 fail closed；迟到
 
 await contractCase('client-index 5.2d：apply/cleanup 两轮 reader 不泄漏；usage 偏好跨重载保留、主动关闭清除；inject 严格 5 项', async () => {
   const indexModule = await import('../src/client/index.js')
-  assert.deepEqual(indexModule.inject, ['slots', 'locale', 'remote', 'remote.models', 'configForms'])
+  assert.deepEqual(indexModule.inject, ['slots', 'locale', 'remote', 'remote:models', 'configForms'])
   const scope = makeFakeScope({ value: { enabled: false, roles: [] }, base: { enabled: false, roles: [] }, user: undefined })
   const originalSetUsageChannel = RolegroupCardController.prototype.setUsageChannel
   const previousStub = globalThis.__dshRgStubImport
@@ -13924,7 +13926,7 @@ await contractCase('client-index 5.2d：apply/cleanup 两轮 reader 不泄漏；
         on: () => () => {},
         effect: (fn, label) => { labels.push(label); const cleanup = fn(); cleanups.push(cleanup); return cleanup },
         get(name) {
-          if (name === 'remote.rolegroupUsage') return { read: async () => { calls.read += 1; return { ok: true, value: { version: 1, providers: [] } } } }
+          if (name === 'remote:rolegroupUsage') return { read: async () => { calls.read += 1; return { ok: true, value: { version: 1, providers: [] } } } }
           if (name === 'accountUi') return { clientMetadata: (locale) => ({ version: '0.3.0-rc.4', locale, timezoneOffsetSeconds: 28800 }) }
           return undefined
         },
